@@ -26,7 +26,9 @@ import {
   dampAngleRad,
   findNearestCoverNode,
   getDistanceRemaining,
+  getVipCoverHoldTarget,
   isLaserBodyBlocked,
+  resolveCoverObstacleCollision,
 } from '../game/rules';
 import {
   CivilianActorRig,
@@ -1028,6 +1030,15 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
             const minZ = Math.max(-TOTAL_ALLEY_LENGTH_M - 1.0, sim.vipPos.z - 18);
             const maxZ = Math.min(4.0, sim.vipPos.z + 16);
             sim.playerPos.z = THREE.MathUtils.clamp(sim.playerPos.z + stepZ, minZ, maxZ);
+
+            // Prevent player from walking inside any cover box (dumpsters, vehicles, barriers)
+            const playerResolved = resolveCoverObstacleCollision(
+              sim.playerPos.x,
+              sim.playerPos.z,
+              0.52
+            );
+            sim.playerPos.x = THREE.MathUtils.clamp(playerResolved.x, -4.1, 4.1);
+            sim.playerPos.z = THREE.MathUtils.clamp(playerResolved.z, minZ, maxZ);
             sim.playerBobDist += Math.hypot(stepX, stepZ);
           }
 
@@ -1042,21 +1053,22 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
               sim.vipWalkDistance += Math.abs(stepZ);
               sim.vipCrouchAmount = THREE.MathUtils.damp(sim.vipCrouchAmount, 0, 8, simDt);
             } else {
-              // HOLD: Move to nearest cover node and crouch behind it
+              // HOLD: Move to ~1.2m behind the nearest cover box's back edge (away from enemy line of fire)
               const cov = sim.currentCoverNode;
-              const coverStandX = cov.x > 0 ? cov.x - 0.85 : cov.x + 0.85;
-              const coverStandZ = cov.z + 0.65;
-              const dx = coverStandX - sim.vipPos.x;
-              const dz = coverStandZ - sim.vipPos.z;
+              const holdTarget = getVipCoverHoldTarget(cov, 1.2);
+              const dx = holdTarget.x - sim.vipPos.x;
+              const dz = holdTarget.z - sim.vipPos.z;
               const distToCover = Math.hypot(dx, dz);
 
-              if (distToCover > 0.12) {
+              if (distToCover > 0.08) {
                 const moveStep = Math.min(distToCover, VIP_COVER_SPRINT_SPEED_MPS * simDt);
                 sim.vipPos.x += (dx / distToCover) * moveStep;
                 sim.vipPos.z += (dz / distToCover) * moveStep;
                 sim.vipWalkDistance += moveStep;
-                sim.vipInCover = distToCover < 0.7;
+                sim.vipInCover = distToCover < 0.55;
               } else {
+                sim.vipPos.x = holdTarget.x;
+                sim.vipPos.z = holdTarget.z;
                 sim.vipInCover = true;
               }
               sim.vipCrouchAmount = THREE.MathUtils.damp(
@@ -1066,6 +1078,11 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
                 simDt
               );
             }
+
+            // Enforce bounding-box + radius collision against all cover boxes so VIP never clips into any cover prop
+            const vipResolved = resolveCoverObstacleCollision(sim.vipPos.x, sim.vipPos.z, 0.48);
+            sim.vipPos.x = THREE.MathUtils.clamp(vipResolved.x, -4.1, 4.1);
+            sim.vipPos.z = THREE.MathUtils.clamp(vipResolved.z, -TOTAL_ALLEY_LENGTH_M, 2.0);
 
             // Update VIP AnimationMixer (walk on MOVE, run_to_cover / crouch_hold on HOLD) & escort ring tint
             vipRig.group.position.copy(sim.vipPos);

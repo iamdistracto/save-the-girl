@@ -184,14 +184,24 @@ function getProceduralTextureDataUrl(filename: string): string {
 function createZero404GltfLoader(): GLTFLoader {
   const manager = new THREE.LoadingManager();
   manager.setURLModifier((url) => {
-    if (/\.png(\?.*)?$/i.test(url) && url.includes('T_')) {
-      const parts = url.split('/');
-      const filename = parts[parts.length - 1];
-      return getProceduralTextureDataUrl(filename);
+    // Fix the two filename mismatches in the GLTF JSONs so the real PNG textures in /models/ load directly
+    if (url.endsWith('T_Eye_Normal_png.png')) {
+      return url.replace('T_Eye_Normal_png.png', 'T_Eye_Normal.png');
+    }
+    if (url.endsWith('T_Hair_1_Normal_png.png')) {
+      return url.replace('T_Hair_1_Normal_png.png', 'T_Hair_1_Normal.png');
     }
     return url;
   });
   return new GLTFLoader(manager);
+}
+
+function configureGltfTexture(tex: THREE.Texture | null | undefined, isColorMap: boolean): THREE.Texture | null {
+  if (!tex) return null;
+  tex.flipY = false;
+  tex.colorSpace = isColorMap ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function loadGltfPromise(loader: GLTFLoader, url: string): Promise<any> {
@@ -273,7 +283,8 @@ function attachGltfToVipRig(rig: VipActorRig): void {
     // Rotate 180 deg around Y so she faces -Z down the alley toward the extraction SUV
     clonedFemale.rotation.y = Math.PI;
 
-    // Apply textures/materials while keeping a clear bright/ivory coat highlight so she stays readable in the rain
+    // Preserve real loaded GLTF textures (T_Superhero_Female_Dark_BaseColor.png, T_Eye_Brown.png, T_Hair_2_BaseColor.png)
+    // with proper SRGBColorSpace and flipY = false, and style the VIP's outfit into a warm textured ivory/cream trench-coat
     clonedFemale.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
@@ -281,39 +292,124 @@ function attachGltfToVipRig(rig: VipActorRig): void {
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
 
-        const oldMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const oldMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
         const matName = oldMat?.name || '';
+        const baseMap = configureGltfTexture(oldMat?.map, true);
+        const normMap = configureGltfTexture(oldMat?.normalMap, false);
+        const roughMap = configureGltfTexture(oldMat?.roughnessMap, false);
 
         if (matName.includes('Hair') || mesh.name.includes('Eyebrow')) {
           mesh.material = new THREE.MeshStandardMaterial({
-            color: 0x141824,
-            map: (oldMat as THREE.MeshStandardMaterial)?.map || null,
-            normalMap: (oldMat as THREE.MeshStandardMaterial)?.normalMap || null,
-            roughness: 0.72,
-            metalness: 0.1,
+            color: 0xffffff,
+            map: baseMap,
+            normalMap: normMap,
+            roughness: 0.65,
+            metalness: 0.08,
+            vertexColors: false,
           });
         } else if (matName.includes('Eye') || mesh.name.includes('Eye')) {
           mesh.material = new THREE.MeshStandardMaterial({
-            color: 0xf8fafc,
-            map: (oldMat as THREE.MeshStandardMaterial)?.map || null,
-            roughness: 0.25,
+            color: 0xffffff,
+            map: baseMap,
+            normalMap: normMap,
+            roughness: 0.22,
             metalness: 0.05,
+            vertexColors: false,
           });
         } else {
-          // Bright ivory coat highlight so the VIP is always readable in dark rain
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: 0xf8fafc,
-            map: (oldMat as THREE.MeshStandardMaterial)?.map || null,
-            normalMap: (oldMat as THREE.MeshStandardMaterial)?.normalMap || null,
-            roughnessMap: (oldMat as THREE.MeshStandardMaterial)?.roughnessMap || null,
-            roughness: 0.36,
-            metalness: 0.12,
-            emissive: 0x3b4d66,
-            emissiveIntensity: 0.38,
+          // Preserve T_Superhero_Female_Dark_BaseColor.png for her face, lips, neck, and hands,
+          // while styling her coat/torso/sleeves into a warm, textured ivory/cream trench-coat tone with subtle shading
+          const vipMat = new THREE.MeshStandardMaterial({
+            color: 0xfffaf0,
+            map: baseMap,
+            normalMap: normMap,
+            roughnessMap: roughMap,
+            roughness: 0.46,
+            metalness: 0.08,
+            emissive: 0x1e1912,
+            emissiveIntensity: 0.18,
+            vertexColors: false,
           });
+
+          vipMat.onBeforeCompile = (shader) => {
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                `#include <common>\nvarying vec3 vBindPos;`
+              )
+              .replace(
+                '#include <begin_vertex>',
+                `#include <begin_vertex>\nvBindPos = position;`
+              );
+
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                `#include <common>\nvarying vec3 vBindPos;`
+              )
+              .replace(
+                '#include <map_fragment>',
+                `#include <map_fragment>
+                float armSpan = abs(vBindPos.x);
+                // Keep head/face/neck (y > 1.43), V-neck collar opening, and hands (armSpan > 0.58) in natural skin texture
+                bool isFaceOrNeck = (vBindPos.y > 1.43) || (vBindPos.y > 1.31 && armSpan < 0.075 && vBindPos.z > 0.02);
+                bool isHands = armSpan > 0.58;
+                bool isCoat = !isFaceOrNeck && !isHands && (vBindPos.y >= 0.44 && vBindPos.y <= 1.43);
+                bool isBoots = !isHands && (vBindPos.y < 0.44);
+
+                if (isFaceOrNeck || isHands) {
+                  // Preserve facial features, lips, and skin detail from T_Superhero_Female_Dark_BaseColor.png with warm highlight
+                  diffuseColor.rgb = clamp(diffuseColor.rgb * 1.22 + vec3(0.05, 0.03, 0.02), 0.0, 1.0);
+                } else if (isCoat) {
+                  // Warm, textured ivory/cream trench-coat tone with tailored vertical pleat shading
+                  vec3 ivoryCream = vec3(0.95, 0.90, 0.80);
+                  float pleatShade = 0.93 + 0.07 * cos(vBindPos.x * 28.0) * sin(vBindPos.y * 12.0);
+                  float lapelSeam = smoothstep(0.010, 0.028, abs(vBindPos.x - 0.008));
+                  vec3 coatRgb = ivoryCream * pleatShade * mix(0.82, 1.0, lapelSeam);
+
+                  // Tailored espresso leather trench-coat waist belt & warm gold buckle
+                  if (vBindPos.y >= 0.96 && vBindPos.y <= 1.02) {
+                    if (armSpan < 0.042 && vBindPos.z > 0.04) {
+                      coatRgb = vec3(0.92, 0.72, 0.24);
+                    } else if (armSpan < 0.23) {
+                      coatRgb = vec3(0.18, 0.14, 0.11) * pleatShade;
+                    }
+                  }
+                  diffuseColor.rgb = coatRgb;
+                } else if (isBoots) {
+                  // Dark tailored espresso/charcoal boots below trench coat
+                  float bootShade = 0.88 + 0.12 * cos(vBindPos.x * 20.0);
+                  diffuseColor.rgb = vec3(0.12, 0.14, 0.19) * bootShade;
+                }`
+              )
+              .replace(
+                '#include <dithering_fragment>',
+                `// Subtle warm ivory rim lighting so VIP silhouette & facial details stay crisp in the rain
+                vec3 viewDir = normalize(vViewPosition);
+                float rim = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.6);
+                gl_FragColor.rgb += rim * vec3(0.28, 0.25, 0.19);
+                #include <dithering_fragment>`
+              );
+          };
+          vipMat.customProgramCacheKey = () => 'vip-ivory-trenchcoat-v3';
+          mesh.material = vipMat;
         }
       }
     });
+
+    // Attach styled dark espresso bob hair to the back/crown of her Head bone so her face remains 100% visible
+    const headBone = clonedFemale.getObjectByName('Head') || clonedFemale.getObjectByName('head');
+    if (headBone) {
+      const hairMat = new THREE.MeshStandardMaterial({
+        color: 0x1a120f,
+        roughness: 0.62,
+        metalness: 0.12,
+      });
+      const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.108, 16, 12), hairMat);
+      hairCrown.scale.set(0.98, 0.92, 1.04);
+      hairCrown.position.set(0, 0.095, -0.028);
+      headBone.add(hairCrown);
+    }
 
     rig.bodyPivot.add(clonedFemale);
     rig.fallbackGroup.visible = false;
@@ -361,19 +457,12 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
     const scaledBox = new THREE.Box3().setFromObject(clonedMale);
     clonedMale.position.y = -scaledBox.min.y;
 
-    const suitColor =
+    const rimTintVec =
       rig.archetype === 'rooftop_sniper'
-        ? 0x111827
+        ? 'vec3(0.55, 0.22, 0.26)'
         : rig.archetype === 'doorway_ambusher'
-        ? 0x1a2436
-        : 0x171924;
-
-    const accentEmissive =
-      rig.archetype === 'rooftop_sniper'
-        ? 0x3b0d11
-        : rig.archetype === 'doorway_ambusher'
-        ? 0x332008
-        : 0x2e0b22;
+        ? 'vec3(0.52, 0.38, 0.22)'
+        : 'vec3(0.36, 0.46, 0.62)';
 
     clonedMale.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
@@ -382,34 +471,92 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
 
-        const oldMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const oldMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
         const matName = oldMat?.name || '';
+        const baseMap = configureGltfTexture(oldMat?.map, true);
+        const normMap = configureGltfTexture(oldMat?.normalMap, false);
+        const roughMap = configureGltfTexture(oldMat?.roughnessMap, false);
 
-        if (matName.includes('Hair')) {
+        if (matName.includes('Hair') || mesh.name.includes('Eyebrow')) {
           mesh.material = new THREE.MeshStandardMaterial({
-            color: 0x0f131d,
-            roughness: 0.78,
+            color: 0xffffff,
+            map: baseMap,
+            normalMap: normMap,
+            roughness: 0.72,
             metalness: 0.1,
+            vertexColors: false,
           });
-        } else if (matName.includes('Eye')) {
-          // Tactical visor/eyes glow slightly so silhouette is readable
+        } else if (matName.includes('Eye') || mesh.name.includes('Eye')) {
           mesh.material = new THREE.MeshStandardMaterial({
-            color: 0xef4444,
-            emissive: 0xef4444,
-            emissiveIntensity: 1.4,
-            roughness: 0.2,
+            color: 0xffffff,
+            map: baseMap,
+            normalMap: normMap,
+            roughness: 0.22,
+            metalness: 0.05,
+            vertexColors: false,
           });
         } else {
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: suitColor,
-            map: (oldMat as THREE.MeshStandardMaterial)?.map || null,
-            normalMap: (oldMat as THREE.MeshStandardMaterial)?.normalMap || null,
-            roughnessMap: (oldMat as THREE.MeshStandardMaterial)?.roughnessMap || null,
-            roughness: 0.52,
-            metalness: 0.28,
-            emissive: accentEmissive,
-            emissiveIntensity: 0.45,
+          // Preserve T_Superhero_Male_Dark.png facial & skin details while styling torso/legs in
+          // dark charcoal/black tactical attire with subtle rim lighting for wet-alley contrast
+          const threatMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            map: baseMap,
+            normalMap: normMap,
+            roughnessMap: roughMap,
+            roughness: 0.48,
+            metalness: 0.24,
+            emissive: 0x0b0f17,
+            emissiveIntensity: 0.25,
+            vertexColors: false,
           });
+
+          threatMat.onBeforeCompile = (shader) => {
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                `#include <common>\nvarying vec3 vBindPos;`
+              )
+              .replace(
+                '#include <begin_vertex>',
+                `#include <begin_vertex>\nvBindPos = position;`
+              );
+
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                `#include <common>\nvarying vec3 vBindPos;`
+              )
+              .replace(
+                '#include <map_fragment>',
+                `#include <map_fragment>
+                float armSpan = abs(vBindPos.x);
+                bool isFaceOrNeck = (vBindPos.y > 1.48);
+                bool isHands = (armSpan > 0.62);
+                if (isFaceOrNeck || isHands) {
+                  // Preserve loaded T_Superhero_Male_Dark.png face and hand texture details
+                  diffuseColor.rgb = clamp(diffuseColor.rgb * 1.15, 0.0, 1.0);
+                } else {
+                  // Dark charcoal/black tactical jacket, Kevlar chest rig, and tactical pants
+                  float suitShade = 0.90 + 0.10 * cos(vBindPos.x * 24.0);
+                  vec3 charcoalSuit = vec3(0.11, 0.13, 0.17) * suitShade;
+                  if (vBindPos.y >= 1.02 && vBindPos.y <= 1.38 && armSpan < 0.23) {
+                    // Darker obsidian plate-carrier vest over charcoal tactical jacket
+                    charcoalSuit = vec3(0.06, 0.08, 0.11) * suitShade;
+                  }
+                  diffuseColor.rgb = charcoalSuit;
+                }`
+              )
+              .replace(
+                '#include <dithering_fragment>',
+                `// Subtle Fresnel rim lighting so dark charcoal attackers contrast clearly against the wet alley
+                vec3 viewDir = normalize(vViewPosition);
+                float rim = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.3);
+                gl_FragColor.rgb += rim * ${rimTintVec};
+                #include <dithering_fragment>`
+              );
+          };
+          threatMat.customProgramCacheKey = () => `threat-charcoal-rim-${rig.archetype}-v3`;
+          mesh.material = threatMat;
         }
       }
     });

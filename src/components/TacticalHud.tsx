@@ -571,44 +571,44 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
       )}
 
       {/* TOP BAR: Compact Left Telemetry Cluster & Right Square Utility Controls */}
-      <div className="flex items-start justify-between p-4 md:p-6">
+      <div className="flex items-start justify-between p-3 sm:p-4 md:p-5">
         {/* TOP-LEFT CLUSTER: Distance to SUV (260m -> 0m), Mission Timer, Zone, & VIP Command Badge */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-5 bg-[#070b14]/88 border border-slate-800/90 rounded px-4 py-2.5 shadow-lg">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-3.5 sm:gap-5 bg-[#070b14]/82 backdrop-blur-md border border-slate-700/80 rounded-lg px-3.5 py-2 shadow-lg">
             {/* Primary Hero Readout: Distance to SUV */}
             <div>
-              <div className="text-[10px] font-mono-tabular text-slate-400 tracking-widest">
+              <div className="text-[9px] sm:text-[10px] font-mono-tabular text-slate-400 tracking-widest">
                 DIST TO SUV
               </div>
               <div
                 data-testid="hud-distance"
-                className="font-mono-tabular text-3xl md:text-4xl font-bold text-cyan-400 leading-none hud-stroke"
+                className="font-mono-tabular text-2xl sm:text-3xl md:text-4xl font-bold text-cyan-400 leading-none hud-stroke"
               >
                 {hud.distanceRemaining}m
               </div>
             </div>
 
-            <div className="h-8 w-px bg-slate-800" />
+            <div className="h-7 w-px bg-slate-800" />
 
             {/* Mission Timer */}
             <div>
-              <div className="text-[10px] font-mono-tabular text-slate-400 tracking-widest">
-                MISSION TIMER
+              <div className="text-[9px] sm:text-[10px] font-mono-tabular text-slate-400 tracking-widest">
+                TIMER
               </div>
               <div
                 data-testid="hud-timer"
-                className="font-mono-tabular text-2xl md:text-3xl font-bold text-slate-100 leading-none hud-stroke"
+                className="font-mono-tabular text-xl sm:text-2xl md:text-3xl font-bold text-slate-100 leading-none hud-stroke"
               >
                 {formatMissionTimer(hud.missionTimeSec)}
               </div>
             </div>
 
-            <div className="h-8 w-px bg-slate-800" />
+            <div className="h-7 w-px bg-slate-800" />
 
             {/* Interactive VIP Command Status Badge ([MOVE] in Cyan vs [HOLD] in Amber) */}
             <div className="pointer-events-auto">
-              <div className="text-[10px] font-mono-tabular text-slate-400 tracking-widest mb-0.5">
-                VIP COMMAND [E / RMB]
+              <div className="text-[9px] sm:text-[10px] font-mono-tabular text-slate-400 tracking-widest mb-0.5">
+                VIP STATUS [E]
               </div>
               <button
                 type="button"
@@ -618,19 +618,21 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
                   e.currentTarget.blur();
                   actionsRef.current?.toggleVipCommand();
                 }}
-                className={`px-3 py-1 rounded font-mono-tabular text-sm font-bold tracking-wider cursor-pointer transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-0.5 rounded font-mono-tabular text-xs sm:text-sm font-bold tracking-wider cursor-pointer transition-colors whitespace-nowrap ${
                   hud.vipCommand === 'MOVE'
-                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/60'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-400/60'
+                    ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400/70'
+                    : 'bg-amber-500/25 text-amber-300 border border-amber-400/70'
                 }`}
               >
-                {hud.vipCommand === 'MOVE' ? '[MOVE] ADVANCING' : `[HOLD] ${hud.vipInCover ? 'IN COVER' : 'TAKING COVER'}`}
+                {hud.vipCommand === 'MOVE'
+                  ? 'MOVE · ADVANCING'
+                  : `HOLD · ${hud.vipInCover ? 'IN COVER' : 'TAKING COVER'}`}
               </button>
             </div>
           </div>
 
           {/* Zone Progress Kicker Line (Clean Unboxed Text with · Separator) */}
-          <div className="text-xs font-mono-tabular text-slate-300 hud-stroke px-1">
+          <div className="text-[11px] sm:text-xs font-mono-tabular text-slate-300 hud-stroke px-1">
             <span>{zoneInfo.name}</span>
             <span className="mx-2 text-slate-500">·</span>
             <span className="text-slate-400">
@@ -639,8 +641,8 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
           </div>
         </div>
 
-        {/* TOP-RIGHT CLUSTER: Compact Square Utility Icon Buttons (Touch Toggle, Mute [M], Pause [P], Restart) */}
-        <div className="flex items-center gap-2 pointer-events-auto">
+        {/* TOP-RIGHT CLUSTER: Compact Utility Icon Buttons (Touch Toggle, Mute [M], Pause [P], Restart) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
           <button
             type="button"
             tabIndex={-1}
@@ -649,10 +651,10 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
               e.currentTarget.blur();
               onToggleTouchControls();
             }}
-            className={`w-10 h-10 flex items-center justify-center rounded border cursor-pointer transition-colors ${
+            className={`w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg backdrop-blur-md border cursor-pointer transition-colors ${
               showTouchControls
-                ? 'bg-cyan-950/90 border-cyan-500/60 text-cyan-300'
-                : 'bg-[#070b14]/88 border-slate-800 text-slate-300 hover:border-slate-600'
+                ? 'bg-cyan-950/85 border-cyan-400/70 text-cyan-300'
+                : 'bg-[#070b14]/80 border-slate-700/80 text-slate-300 hover:border-slate-500'
             }`}
           >
             <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2">
@@ -671,7 +673,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
               e.currentTarget.blur();
               onToggleMute();
             }}
-            className="w-10 h-10 flex items-center justify-center rounded bg-[#070b14]/88 border border-slate-800 hover:border-slate-600 text-slate-300 cursor-pointer transition-colors"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg bg-[#070b14]/80 backdrop-blur-md border border-slate-700/80 hover:border-slate-500 text-slate-300 cursor-pointer transition-colors"
           >
             <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
@@ -691,7 +693,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
               e.currentTarget.blur();
               onPauseMission();
             }}
-            className="w-10 h-10 flex items-center justify-center rounded bg-[#070b14]/88 border border-slate-800 hover:border-slate-600 text-slate-300 cursor-pointer transition-colors"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg bg-[#070b14]/80 backdrop-blur-md border border-slate-700/80 hover:border-slate-500 text-slate-300 cursor-pointer transition-colors"
           >
             <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2">
               <rect x="6" y="4" width="4" height="16" />
@@ -707,7 +709,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
               e.currentTarget.blur();
               onRestartMission();
             }}
-            className="w-10 h-10 flex items-center justify-center rounded bg-[#070b14]/88 border border-slate-800 hover:border-slate-600 text-slate-300 cursor-pointer transition-colors"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg bg-[#070b14]/80 backdrop-blur-md border border-slate-700/80 hover:border-slate-500 text-slate-300 cursor-pointer transition-colors"
           >
             <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
@@ -717,8 +719,12 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
         </div>
       </div>
 
-      {/* TACTICAL ALERT / LASER LOCK / BODY-BLOCK NOTIFICATION BANNER (Bottom Center, Clear of Top HUD) */}
-      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none">
+      {/* TACTICAL ALERT / LASER LOCK / BODY-BLOCK NOTIFICATION BANNER (Positioned cleanly above bottom bar) */}
+      <div
+        className={`fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none ${
+          showTouchControls ? 'bottom-16' : 'bottom-5'
+        }`}
+      >
         {hud.isBodyBlockingLaser && (
           <div className="bg-amber-500/95 text-slate-950 font-mono-tabular font-bold text-xs tracking-wider px-4 py-1.5 rounded shadow-lg whitespace-nowrap">
             SHIELDING VIP — INTERCEPTING SNIPER LASER WITH VEST
@@ -739,7 +745,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
         )}
 
         {hud.alertBanner && !hud.civilianWarning && hud.activeLaserCount === 0 && (
-          <div className="bg-[#070b14]/92 border border-slate-700 text-cyan-300 font-mono-tabular text-xs tracking-wider px-4 py-1.5 rounded whitespace-nowrap">
+          <div className="bg-[#070b14]/90 backdrop-blur-md border border-slate-700 text-cyan-300 font-mono-tabular text-xs tracking-wider px-4 py-1.5 rounded whitespace-nowrap">
             {hud.alertBanner}
           </div>
         )}
@@ -806,7 +812,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
         )}
       </div>
 
-      {/* MOBILE / TOUCH CONTROLS LAYER (Left Virtual Thumbstick, Right Aim Drag Area, Action Buttons) */}
+      {/* MOBILE / TOUCH CONTROLS LAYER (Left Virtual Thumbstick, Right Aim Drag Area, Sleek Circular Icon Buttons) */}
       {showTouchControls && (
         <div className="fixed inset-0 pointer-events-none z-20 touch-none">
           {/* Right-side Touch Drag Area for Camera Aiming (isolated pointerId, touch-none prevents multi-touch cancellation) */}
@@ -827,89 +833,154 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             onPointerUp={handleStickPointerUp}
             onPointerCancel={handleStickPointerUp}
             aria-label="Movement Thumbstick"
-            className="fixed bottom-8 left-6 z-20 w-28 h-28 rounded-full bg-[#070b14]/80 border-2 border-slate-600 flex items-center justify-center pointer-events-auto touch-none"
+            className="fixed bottom-5 left-5 z-20 w-26 h-26 rounded-full bg-[#070b14]/65 backdrop-blur-md border border-slate-500/70 flex items-center justify-center pointer-events-auto touch-none shadow-lg"
           >
-            <div
-              className="w-11 h-11 rounded-full bg-cyan-400/80 border border-white shadow-md pointer-events-none"
-              style={{
-                transform: `translate3d(${stickOffset.x}px, ${stickOffset.y}px, 0)`,
-              }}
-            />
+            {/* Subtle directional crosshairs inside thumbstick base */}
+            <div className="w-16 h-16 rounded-full border border-slate-600/40 pointer-events-none flex items-center justify-center">
+              <div
+                className="w-11 h-11 rounded-full bg-cyan-400/85 border-2 border-white shadow-[0_0_14px_rgba(34,211,238,0.6)] pointer-events-none"
+                style={{
+                  transform: `translate3d(${stickOffset.x}px, ${stickOffset.y}px, 0)`,
+                }}
+              />
+            </div>
           </div>
 
-          {/* Dedicated On-Screen Tactical Action Buttons: FIRE, RELOAD, HOLD/MOVE, FOCUS */}
-          <div className="fixed bottom-28 right-5 z-20 flex flex-col items-end gap-2.5 pointer-events-auto touch-none">
-            <div className="flex items-center gap-2.5">
+          {/* Sleek, Semi-Transparent Circular Tactical Icon Buttons (backdrop-filter: blur) */}
+          <div className="fixed bottom-4 right-5 z-20 flex flex-col items-end gap-2.5 pointer-events-auto touch-none">
+            {/* Top Row of Arc: Prominent Pill/Round VIP: MOVE / HOLD Toggle Button with Person/Shield Icon */}
+            <button
+              type="button"
+              data-testid="touch-vip-toggle"
+              aria-label={`VIP Command: ${hud.vipCommand}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                actionsRef.current?.toggleVipCommand();
+              }}
+              className={`h-12 px-4 rounded-full backdrop-blur-md border-2 flex items-center gap-2 cursor-pointer touch-none transition-all active:scale-95 shadow-lg ${
+                hud.vipCommand === 'MOVE'
+                  ? 'bg-cyan-500/30 border-cyan-300 text-cyan-100 shadow-[0_0_18px_rgba(6,182,212,0.35)]'
+                  : 'bg-amber-500/30 border-amber-300 text-amber-100 shadow-[0_0_18px_rgba(245,158,11,0.35)]'
+              }`}
+            >
+              {hud.vipCommand === 'MOVE' ? (
+                /* Person / Escort Advance Icon */
+                <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <circle cx="10" cy="6" r="3" />
+                  <path d="M5 20v-2a5 5 0 0 1 10 0v2" />
+                  <path d="M17 9l4 3-4 3" />
+                  <line x1="14" y1="12" x2="21" y2="12" />
+                </svg>
+              ) : (
+                /* Tactical Shield Cover Icon */
+                <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="M9 12l2 2 4-4" />
+                </svg>
+              )}
+              <span className="font-mono-tabular font-bold text-xs tracking-wider whitespace-nowrap">
+                VIP: {hud.vipCommand}
+              </span>
+            </button>
+
+            {/* Bottom Tactical Arc: Round FOCUS, Round RELOAD, and Large Round FIRE Button */}
+            <div className="flex items-end gap-2.5">
+              {/* Round FOCUS Button with Eye / Slow-Mo Icon */}
               <button
                 type="button"
+                data-testid="touch-focus-btn"
+                aria-label="Focus Slow-Mo Mode"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   actionsRef.current?.toggleFocusMode();
                 }}
-                className={`px-4 py-3 rounded font-mono-tabular font-bold text-xs tracking-wider border cursor-pointer touch-none ${
+                className={`w-13 h-13 rounded-full backdrop-blur-md border flex flex-col items-center justify-center cursor-pointer touch-none transition-all active:scale-95 shadow-lg ${
                   hud.isFocusActive
-                    ? 'bg-cyan-400 text-slate-950 border-white'
-                    : 'bg-[#070b14]/90 text-cyan-300 border-cyan-500/60'
+                    ? 'bg-cyan-400/90 border-white text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.65)]'
+                    : 'bg-[#070b14]/75 border-cyan-400/70 text-cyan-300 hover:bg-[#0f172a]/85'
                 }`}
               >
-                FOCUS (50%)
+                <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <span className="font-mono-tabular text-[8px] font-bold tracking-widest mt-0.5 leading-none">
+                  FOCUS
+                </span>
               </button>
 
+              {/* Smaller Round RELOAD Button with Circular Ammo-Refresh Icon */}
               <button
                 type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  actionsRef.current?.toggleVipCommand();
-                }}
-                className={`px-4 py-3 rounded font-mono-tabular font-bold text-xs tracking-wider border cursor-pointer touch-none ${
-                  hud.vipCommand === 'MOVE'
-                    ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400'
-                    : 'bg-amber-500/25 text-amber-200 border-amber-400'
-                }`}
-              >
-                VIP: {hud.vipCommand}
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
+                data-testid="touch-reload-btn"
+                aria-label="Reload Pistol"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   actionsRef.current?.reloadPistol();
                 }}
-                className="px-4 py-3.5 rounded bg-[#0f172a]/95 text-amber-300 border border-amber-500/60 font-mono-tabular font-bold text-xs tracking-wider cursor-pointer touch-none"
+                className={`w-14 h-14 rounded-full backdrop-blur-md border flex flex-col items-center justify-center cursor-pointer touch-none transition-all active:scale-95 shadow-lg ${
+                  hud.isReloading
+                    ? 'bg-amber-500/40 border-amber-300 text-amber-200'
+                    : 'bg-[#070b14]/75 border-amber-400/75 text-amber-300 hover:bg-[#0f172a]/85'
+                }`}
               >
-                RELOAD [R]
+                <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.1">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                  <path d="M16 16h5v5" />
+                </svg>
+                <span className="font-mono-tabular text-[8px] font-bold tracking-widest mt-0.5 leading-none">
+                  RELOAD
+                </span>
               </button>
 
+              {/* Large Round FIRE Button in Bottom-Right Corner with Crisp Crosshair/Bullet Icon */}
               <button
                 type="button"
+                data-testid="touch-fire-btn"
+                aria-label="Fire Pistol"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   actionsRef.current?.firePistol();
                 }}
-                className="px-6 py-3.5 rounded bg-red-600 active:bg-red-500 text-white border border-red-400 font-display font-bold text-lg tracking-wider cursor-pointer shadow-lg touch-none"
+                className="w-20 h-20 rounded-full bg-red-600/80 hover:bg-red-500/90 active:bg-red-500 active:scale-95 backdrop-blur-md border-2 border-red-300/90 text-white flex flex-col items-center justify-center cursor-pointer touch-none transition-all shadow-[0_0_24px_rgba(239,68,68,0.5)]"
               >
-                FIRE PISTOL
+                <svg viewBox="0 0 24 24" className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <circle cx="12" cy="12" r="7" />
+                  <line x1="12" y1="2" x2="12" y2="7" />
+                  <line x1="12" y1="17" x2="12" y2="22" />
+                  <line x1="2" y1="12" x2="7" y2="12" />
+                  <line x1="17" y1="12" x2="22" y2="12" />
+                  <circle cx="12" cy="12" r="2" fill="currentColor" />
+                </svg>
+                <span className="font-display font-bold text-xs tracking-widest mt-0.5 leading-none">
+                  FIRE
+                </span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* BOTTOM-RIGHT CLUSTER: Pistol Ammo (12/12), Vest Armor Integrity (3 Pips), & Focus Meter */}
-      <div className="fixed bottom-4 right-4 md:bottom-6 md:right-6 flex items-end gap-3 bg-[#070b14]/88 border border-slate-800/90 rounded px-4 py-3 shadow-lg">
+      {/* VEST ARMOR, FOCUS METER, & AMMO READOUT (Centered-bottom when touch HUD active so it never overlaps left joystick or right circular buttons) */}
+      <div
+        className={`fixed flex items-center gap-3 bg-[#070b14]/82 backdrop-blur-md border border-slate-700/80 rounded-lg px-3.5 py-2 shadow-lg ${
+          showTouchControls
+            ? 'bottom-3 left-1/2 -translate-x-1/2'
+            : 'bottom-4 right-4 md:bottom-6 md:right-6'
+        }`}
+      >
         {/* Vest Armor Integrity (3 discrete Kevlar plate sockets) */}
         <div>
-          <div className="text-[10px] font-mono-tabular text-slate-400 tracking-widest mb-1">
-            VEST ARMOR ({hud.vestArmor}/{hud.maxVestArmor})
+          <div className="text-[9px] font-mono-tabular text-slate-400 tracking-widest mb-1">
+            VEST ({hud.vestArmor}/{hud.maxVestArmor})
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             {Array.from({ length: hud.maxVestArmor }).map((_, idx) => {
               const filled = idx < hud.vestArmor;
               return (
-                <svg key={idx} viewBox="0 0 24 24" className="w-6 h-6">
+                <svg key={idx} viewBox="0 0 24 24" className="w-5 h-5">
                   <polygon
                     points="12,2 21,6 21,14 12,22 3,14 3,6"
                     fill={filled ? '#06b6d4' : '#0f172a'}
@@ -925,17 +996,17 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
           </div>
         </div>
 
-        <div className="h-9 w-px bg-slate-800" />
+        <div className="h-8 w-px bg-slate-800" />
 
         {/* Focus Mode Stamina Meter (2.5s @ 50% time scale) */}
-        <div className="w-28">
-          <div className="flex items-center justify-between text-[10px] font-mono-tabular text-slate-400 tracking-widest mb-1">
-            <span>FOCUS [SHIFT]</span>
+        <div className="w-22 sm:w-24">
+          <div className="flex items-center justify-between text-[9px] font-mono-tabular text-slate-400 tracking-widest mb-1">
+            <span>FOCUS</span>
             <span className={hud.isFocusActive ? 'text-cyan-300 font-bold' : ''}>
               {Math.round(hud.focusMeter * 100)}%
             </span>
           </div>
-          <div className="w-full h-2.5 bg-slate-900 border border-slate-700 rounded-sm overflow-hidden">
+          <div className="w-full h-2 bg-slate-900 border border-slate-700 rounded-sm overflow-hidden">
             <div
               className={`h-full transition-transform duration-75 origin-left ${
                 hud.isFocusActive ? 'bg-cyan-300' : 'bg-cyan-500'
@@ -945,20 +1016,20 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
           </div>
         </div>
 
-        <div className="h-9 w-px bg-slate-800" />
+        <div className="h-8 w-px bg-slate-800" />
 
         {/* Pistol Ammo Counter (12 / 12) */}
         <div className="text-right">
-          <div className="text-[10px] font-mono-tabular text-slate-400 tracking-widest">
-            9MM TACTICAL [R]
+          <div className="text-[9px] font-mono-tabular text-slate-400 tracking-widest">
+            9MM [R]
           </div>
           <div
             data-testid="hud-ammo"
-            className={`font-mono-tabular text-2xl md:text-3xl font-bold leading-none ${
+            className={`font-mono-tabular text-xl sm:text-2xl font-bold leading-none ${
               hud.ammo <= 3 ? 'text-amber-400' : 'text-white'
             }`}
           >
-            {hud.ammo} <span className="text-sm text-slate-400">/ {hud.maxAmmo}</span>
+            {hud.ammo} <span className="text-xs text-slate-400">/ {hud.maxAmmo}</span>
           </div>
         </div>
       </div>

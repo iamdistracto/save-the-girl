@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALLEY_COVER_NODES,
   TOTAL_ALLEY_LENGTH_M,
   getZoneForProgress,
   getDistanceRemaining,
@@ -9,6 +10,9 @@ import {
   calculateAccuracyPercent,
   calculateMissionRank,
   findNearestCoverNode,
+  getCoverBoxHalfExtents,
+  getVipCoverHoldTarget,
+  resolveCoverObstacleCollision,
   ENCOUNTER_WAVES,
   computeAimAssistAdjustment,
   dampAngleRad,
@@ -85,6 +89,28 @@ test('findNearestCoverNode returns cover node close to current VIP progress', ()
   const coverNear90 = findNearestCoverNode(90);
   assert.equal(coverNear90.id, 'cov-5');
   assert.ok(Math.abs(coverNear90.zProgress - 90) <= 10);
+});
+
+test('getVipCoverHoldTarget positions VIP ~1.2m behind the cover box back edge and outside collision bounds', () => {
+  for (const node of ALLEY_COVER_NODES) {
+    const { halfZ } = getCoverBoxHalfExtents(node);
+    const holdPos = getVipCoverHoldTarget(node, 1.2);
+    const backEdgeZ = node.z + halfZ;
+    assert.ok(Math.abs(holdPos.z - (backEdgeZ + 1.2)) < 1e-6);
+
+    // Ensure the hold target itself never collides with the cover box
+    const colCheck = resolveCoverObstacleCollision(holdPos.x, holdPos.z, 0.48);
+    assert.equal(colCheck.collided, false);
+  }
+
+  // Attempting to stand inside the first green dumpster box pushes the actor cleanly outside
+  const firstBox = ALLEY_COVER_NODES[0];
+  const insideRes = resolveCoverObstacleCollision(firstBox.x + 0.2, firstBox.z + 0.1, 0.48);
+  assert.equal(insideRes.collided, true);
+  const { halfX, halfZ } = getCoverBoxHalfExtents(firstBox);
+  const outsideX = Math.abs(insideRes.x - firstBox.x) >= halfX + 0.48 - 1e-5;
+  const outsideZ = Math.abs(insideRes.z - firstBox.z) >= halfZ + 0.48 - 1e-5;
+  assert.ok(outsideX || outsideZ);
 });
 
 test('encounter waves cover all 3 zones and conclude with a 3-threat final ambush before 260m', () => {

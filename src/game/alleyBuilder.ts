@@ -287,18 +287,19 @@ export function buildRainyNeonAlley(
       propGroup.add(beacon);
     }
 
-    // Subtle tactical cover marker on the ground beside the cover prop
+    // Subtle tactical cover marker on the ground 1.2m behind the cover box's back edge
+    const halfZ = node.zProgress < 80 ? 1.19 : node.zProgress < 180 ? 2.08 : 1.2;
     const coverPad = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.1, 1.1),
+      new THREE.PlaneGeometry(1.15, 1.15),
       new THREE.MeshBasicMaterial({
         color: idx % 2 === 0 ? 0xf59e0b : 0x06b6d4,
         transparent: true,
-        opacity: 0.18,
+        opacity: 0.22,
         depthWrite: false,
       })
     );
     coverPad.rotateX(-Math.PI / 2);
-    coverPad.position.set(node.x > 0 ? -1.35 : 1.35, 0.025, 0);
+    coverPad.position.set(0, 0.025, halfZ + 1.2);
     propGroup.add(coverPad);
 
     scene.add(propGroup);

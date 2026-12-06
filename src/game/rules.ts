@@ -354,6 +354,83 @@ export function findNearestCoverNode(progressMeters: number): CoverNode {
 }
 
 /**
+ * Returns the exact XZ half-extents of a cover box mesh at a given CoverNode.
+ */
+export function getCoverBoxHalfExtents(node: CoverNode): { halfX: number; halfZ: number } {
+  if (node.zProgress < 80) {
+    // Zone 1: Heavy Steel Dumpster / Transformer (1.82m wide x 2.38m long)
+    return { halfX: 0.91, halfZ: 1.19 };
+  }
+  if (node.zProgress < 180) {
+    // Zone 2: Parked Sedan / Courier Van (1.85m wide x 4.16m long)
+    return { halfX: 0.925, halfZ: 2.08 };
+  }
+  // Zone 3: Reinforced Concrete Jersey Barrier (2.10m wide x 2.40m long)
+  return { halfX: 1.05, halfZ: 1.2 };
+}
+
+/**
+ * Computes the VIP's target HOLD position ~1.2 meters behind the cover box's back edge
+ * (+Z direction, away from the enemy line of fire down -Z) so she crouches cleanly behind cover.
+ */
+export function getVipCoverHoldTarget(
+  node: CoverNode,
+  backEdgeOffsetMeters = 1.2
+): { x: number; z: number } {
+  const { halfZ } = getCoverBoxHalfExtents(node);
+  return {
+    x: node.x,
+    z: node.z + halfZ + backEdgeOffsetMeters,
+  };
+}
+
+/**
+ * Resolves 2D XZ bounding-box + actor-radius collision against all cover obstacles
+ * so neither the VIP nor the player can walk or crouch inside a cover box.
+ */
+export function resolveCoverObstacleCollision(
+  x: number,
+  z: number,
+  actorRadius = 0.48,
+  nodes: CoverNode[] = ALLEY_COVER_NODES
+): { x: number; z: number; collided: boolean } {
+  let outX = x;
+  let outZ = z;
+  let collided = false;
+
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    // Quick broadphase Z check
+    if (Math.abs(outZ - node.z) > 4.5) continue;
+
+    const { halfX, halfZ } = getCoverBoxHalfExtents(node);
+    const expandX = halfX + actorRadius;
+    const expandZ = halfZ + actorRadius;
+
+    const dx = outX - node.x;
+    const dz = outZ - node.z;
+
+    if (Math.abs(dx) < expandX && Math.abs(dz) < expandZ) {
+      collided = true;
+      const penX = expandX - Math.abs(dx);
+      const penZ = expandZ - Math.abs(dz);
+
+      if (penX < penZ) {
+        // Push out toward the center of the alley if exactly centered on X
+        const signX = dx === 0 ? (node.x >= 0 ? -1 : 1) : Math.sign(dx);
+        outX = node.x + signX * expandX;
+      } else {
+        // Push out toward the back edge (+Z) if inside the back half, or front edge (-Z) if in front
+        const signZ = dz >= 0 ? 1 : -1;
+        outZ = node.z + signZ * expandZ;
+      }
+    }
+  }
+
+  return { x: outX, z: outZ, collided };
+}
+
+/**
  * Escalating encounter waves across the 260m alley.
  */
 export const ENCOUNTER_WAVES: EncounterWave[] = [

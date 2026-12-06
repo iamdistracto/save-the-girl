@@ -10,6 +10,8 @@ import {
   calculateMissionRank,
   findNearestCoverNode,
   ENCOUNTER_WAVES,
+  computeAimAssistAdjustment,
+  dampAngleRad,
 } from './rules';
 
 test('zone boundaries match 0-80m, 80-180m, and 180-260m specification', () => {
@@ -91,4 +93,31 @@ test('encounter waves cover all 3 zones and conclude with a 3-threat final ambus
   assert.equal(finalWave.zone, 3);
   assert.equal(finalWave.threats.length, 3);
   assert.ok(finalWave.triggerMeters < TOTAL_ALLEY_LENGTH_M);
+});
+
+test('computeAimAssistAdjustment applies crosshair friction and magnetic pull near enemy chest or head', () => {
+  const cameraPos = { x: 0, y: 1.66, z: 0 };
+  const candidates = [
+    {
+      id: 'enemy-1',
+      chestPos: { x: 0.4, y: 1.35, z: -15 },
+      headPos: { x: 0.4, y: 1.68, z: -15 },
+    },
+  ];
+
+  // Aiming nearly straight at enemy-1 (yaw = 0, pitch = 0)
+  const assist = computeAimAssistAdjustment(cameraPos, 0, 0, candidates, 0.22);
+  assert.equal(assist.locked, true);
+  assert.equal(assist.targetId, 'enemy-1');
+  assert.ok(assist.frictionMultiplier < 0.85 && assist.frictionMultiplier >= 0.52);
+  assert.ok(assist.deltaYaw < 0); // enemy is slightly right (+x), so yaw pulls negative
+
+  // Aiming far away to the left (yaw = +0.9 rad)
+  const noAssist = computeAimAssistAdjustment(cameraPos, 0.9, 0, candidates, 0.22);
+  assert.equal(noAssist.locked, false);
+  assert.equal(noAssist.frictionMultiplier, 1.0);
+
+  // Smooth damping moves current angle toward target without overshooting
+  const damped = dampAngleRad(0, -0.2, 24, 0.016);
+  assert.ok(damped < 0 && damped > -0.2);
 });

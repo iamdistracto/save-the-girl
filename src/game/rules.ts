@@ -165,6 +165,118 @@ export function calculateAccuracyPercent(shotsFired: number, shotsHit: number): 
   return Math.min(100, Math.round((shotsHit / shotsFired) * 100));
 }
 
+/**
+ * Wraps an angle in radians into [-PI, PI].
+ */
+export function normalizeAngleRad(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * Smoothly interpolates an angle in radians using frame-rate-independent exponential damping.
+ */
+export function dampAngleRad(current: number, target: number, lambda: number, dt: number): number {
+  const delta = normalizeAngleRad(target - current);
+  const factor = 1 - Math.exp(-lambda * Math.max(0, dt));
+  return current + delta * factor;
+}
+
+export interface AimAssistCandidate {
+  id: string;
+  chestPos: Vec3;
+  headPos: Vec3;
+}
+
+export interface AimAssistResult {
+  locked: boolean;
+  targetId: string | null;
+  frictionMultiplier: number; // 0.52 (strong friction over target) to 1.0 (no friction)
+  desiredYaw: number;
+  desiredPitch: number;
+  deltaYaw: number;
+  deltaPitch: number;
+  angularDistance: number;
+}
+
+/**
+ * Calculates magnetic aim-assist & crosshair friction when aiming near an enemy's chest or head.
+ */
+export function computeAimAssistAdjustment(
+  cameraPos: Vec3,
+  currentYaw: number,
+  currentPitch: number,
+  candidates: AimAssistCandidate[],
+  coneRadiusRad = 0.22
+): AimAssistResult {
+  let bestTargetId: string | null = null;
+  let bestAngularDist = coneRadiusRad;
+  let bestDesiredYaw = currentYaw;
+  let bestDesiredPitch = currentPitch;
+  let bestDeltaYaw = 0;
+  let bestDeltaPitch = 0;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const points = [c.chestPos, c.headPos];
+    for (let p = 0; p < points.length; p++) {
+      const pt = points[p];
+      const dx = pt.x - cameraPos.x;
+      const dy = pt.y - cameraPos.y;
+      const dz = pt.z - cameraPos.z;
+      const dist3d = Math.hypot(dx, dy, dz);
+      if (dist3d < 0.5 || dist3d > 75) continue;
+
+      const horizDist = Math.hypot(dx, dz);
+      const targetYaw = Math.atan2(-dx, -dz);
+      const targetPitch = Math.atan2(dy, Math.max(0.0001, horizDist));
+
+      const dYaw = normalizeAngleRad(targetYaw - currentYaw);
+      const dPitch = targetPitch - currentPitch;
+      const angularDist = Math.hypot(dYaw, dPitch);
+
+      if (angularDist < bestAngularDist) {
+        bestAngularDist = angularDist;
+        bestTargetId = c.id;
+        bestDesiredYaw = currentYaw + dYaw;
+        bestDesiredPitch = targetPitch;
+        bestDeltaYaw = dYaw;
+        bestDeltaPitch = dPitch;
+      }
+    }
+  }
+
+  if (!bestTargetId) {
+    return {
+      locked: false,
+      targetId: null,
+      frictionMultiplier: 1.0,
+      desiredYaw: currentYaw,
+      desiredPitch: currentPitch,
+      deltaYaw: 0,
+      deltaPitch: 0,
+      angularDistance: Infinity,
+    };
+  }
+
+  const proximity = Math.max(0, Math.min(1, 1 - bestAngularDist / coneRadiusRad));
+  // Smooth bell curve friction: slows down look drag by up to 48% right over the chest/head
+  const frictionMultiplier = 1 - proximity * 0.48;
+
+  return {
+    locked: true,
+    targetId: bestTargetId,
+    frictionMultiplier,
+    desiredYaw: bestDesiredYaw,
+    desiredPitch: bestDesiredPitch,
+    deltaYaw: bestDeltaYaw,
+    deltaPitch: bestDeltaPitch,
+    angularDistance: bestAngularDist,
+  };
+}
+
 export function calculateMissionRank(params: {
   outcome: GameOutcome;
   completionTimeSec: number;

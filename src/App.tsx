@@ -38,6 +38,7 @@ const INITIAL_HUD_STATE: LiveHudState = {
   activeLaserCount: 0,
   maxLaserUrgency: 0,
   isBodyBlockingLaser: false,
+  aimAssistLocked: false,
   alertBanner: 'ESCORT VIP DOWN THE ALLEY TO EXTRACTION SUV (260M)',
   civilianWarning: '',
   threatsNeutralized: 0,
@@ -148,9 +149,10 @@ export default function App() {
 
   const handleStartMission = useCallback(() => {
     document.body.dataset.state = 'playing';
-    actionsRef.current?.resetMission();
     setEndSnapshot(null);
+    setHud(INITIAL_HUD_STATE);
     setPhase('playing');
+    actionsRef.current?.resetMission();
     soundEngine.startAmbientRainAndCityHum();
   }, []);
 
@@ -170,9 +172,10 @@ export default function App() {
 
   const handleRestartMission = useCallback(() => {
     document.body.dataset.state = 'playing';
-    actionsRef.current?.resetMission();
     setEndSnapshot(null);
+    setHud(INITIAL_HUD_STATE);
     setPhase('playing');
+    actionsRef.current?.resetMission();
     soundEngine.startAmbientRainAndCityHum();
   }, []);
 
@@ -181,9 +184,10 @@ export default function App() {
       document.exitPointerLock?.();
     }
     document.body.dataset.state = 'title';
-    actionsRef.current?.resetMission();
     setEndSnapshot(null);
+    setHud(INITIAL_HUD_STATE);
     setPhase('title');
+    actionsRef.current?.resetMission();
   }, []);
 
   const handleToggleMute = useCallback(() => {

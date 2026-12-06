@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   GamePhase,
   MissionStatsSnapshot,
@@ -44,26 +44,28 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
 }) => {
   const zoneInfo = getZoneForProgress(hud.progressMeters);
 
-  // Virtual thumbstick state for mobile / touch mode
+  // Independent multi-touch pointer tracking for Left Movement Thumbstick & Right Aim Drag
   const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const stickPointerIdRef = useRef<number | null>(null);
   const stickOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const lookPointerIdRef = useRef<number | null>(null);
   const lookTouchRef = useRef<{ x: number; y: number } | null>(null);
 
-  const handleStickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    stickOriginRef.current = { x: cx, y: cy };
-  };
+  // Reset active touch pointers whenever phase changes (e.g. gameover / retry / pause)
+  useEffect(() => {
+    stickPointerIdRef.current = null;
+    stickOriginRef.current = null;
+    lookPointerIdRef.current = null;
+    lookTouchRef.current = null;
+    setStickOffset({ x: 0, y: 0 });
+    actionsRef.current?.setVirtualMove(0, 0);
+  }, [phase, actionsRef]);
 
-  const handleStickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const updateStickFromCoords = (clientX: number, clientY: number) => {
     if (!stickOriginRef.current) return;
-    e.stopPropagation();
     const maxRadius = 42;
-    const dx = e.clientX - stickOriginRef.current.x;
-    const dy = e.clientY - stickOriginRef.current.y;
+    const dx = clientX - stickOriginRef.current.x;
+    const dy = clientY - stickOriginRef.current.y;
     const dist = Math.hypot(dx, dy);
     const clampedDist = Math.min(maxRadius, dist);
     const angle = Math.atan2(dy, dx);
@@ -73,21 +75,59 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
     actionsRef.current?.setVirtualMove(ox / maxRadius, -oy / maxRadius);
   };
 
-  const handleStickPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleStickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
+      return;
+    }
     e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    stickPointerIdRef.current = e.pointerId;
+    stickOriginRef.current = { x: cx, y: cy };
+    updateStickFromCoords(e.clientX, e.clientY);
+  };
+
+  const handleStickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stickPointerIdRef.current !== e.pointerId || !stickOriginRef.current) return;
+    e.stopPropagation();
+    updateStickFromCoords(e.clientX, e.clientY);
+  };
+
+  const handleStickPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stickPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    stickPointerIdRef.current = null;
     stickOriginRef.current = null;
     setStickOffset({ x: 0, y: 0 });
     actionsRef.current?.setVirtualMove(0, 0);
   };
 
   const handleLookPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Ignore if this specific pointer is already controlling the left joystick
+    if (e.pointerId === stickPointerIdRef.current) return;
+    // Allow adopting a new look finger if none is active
+    if (lookPointerIdRef.current !== null && lookPointerIdRef.current !== e.pointerId) {
+      return;
+    }
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    lookPointerIdRef.current = e.pointerId;
     lookTouchRef.current = { x: e.clientX, y: e.clientY };
   };
 
   const handleLookPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!lookTouchRef.current) return;
+    if (lookPointerIdRef.current !== e.pointerId || !lookTouchRef.current) return;
     e.stopPropagation();
     const dx = e.clientX - lookTouchRef.current.x;
     const dy = e.clientY - lookTouchRef.current.y;
@@ -96,7 +136,14 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
   };
 
   const handleLookPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (lookPointerIdRef.current !== e.pointerId) return;
     e.stopPropagation();
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    lookPointerIdRef.current = null;
     lookTouchRef.current = null;
   };
 
@@ -698,7 +745,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
         )}
       </div>
 
-      {/* CENTER CROSSHAIR & GAZE-ROUTED RELOAD / LASER-LOCK RETICLE */}
+      {/* CENTER CROSSHAIR & GAZE-ROUTED RELOAD / LASER-LOCK / AIM-ASSIST RETICLE */}
       <div
         className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
         aria-hidden="true"
@@ -720,15 +767,37 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             cy="32"
             r="16"
             fill="none"
-            stroke={hud.isReloading ? '#f59e0b' : hud.activeLaserCount > 0 ? '#ef4444' : '#22d3ee'}
-            strokeWidth="1.5"
+            stroke={
+              hud.isReloading
+                ? '#f59e0b'
+                : hud.aimAssistLocked
+                ? '#34d399'
+                : hud.activeLaserCount > 0
+                ? '#ef4444'
+                : '#22d3ee'
+            }
+            strokeWidth={hud.aimAssistLocked ? '2.2' : '1.5'}
             strokeDasharray={hud.isReloading ? `${Math.round(hud.reloadProgress * 100)} 100` : undefined}
           />
+          {/* Magnetic Aim-Assist Lock Brackets */}
+          {hud.aimAssistLocked && (
+            <g stroke="#34d399" strokeWidth="1.8" fill="none">
+              <path d="M22 25 L22 22 L25 22" />
+              <path d="M42 25 L42 22 L39 22" />
+              <path d="M22 39 L22 42 L25 42" />
+              <path d="M42 39 L42 42 L39 42" />
+            </g>
+          )}
           <line x1="32" y1="8" x2="32" y2="18" stroke="#f8fafc" strokeWidth="1.5" />
           <line x1="32" y1="46" x2="32" y2="56" stroke="#f8fafc" strokeWidth="1.5" />
           <line x1="8" y1="32" x2="18" y2="32" stroke="#f8fafc" strokeWidth="1.5" />
           <line x1="46" y1="32" x2="56" y2="32" stroke="#f8fafc" strokeWidth="1.5" />
-          <circle cx="32" cy="32" r="2" fill="#ef4444" />
+          <circle
+            cx="32"
+            cy="32"
+            r={hud.aimAssistLocked ? '2.6' : '2'}
+            fill={hud.aimAssistLocked ? '#34d399' : '#ef4444'}
+          />
         </svg>
         {hud.isReloading && (
           <span className="text-[11px] font-mono-tabular font-bold text-amber-400 tracking-widest mt-1 hud-stroke">
@@ -739,27 +808,29 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
 
       {/* MOBILE / TOUCH CONTROLS LAYER (Left Virtual Thumbstick, Right Aim Drag Area, Action Buttons) */}
       {showTouchControls && (
-        <div className="fixed inset-0 pointer-events-none z-20">
-          {/* Right-half Touch Drag Area for Camera Aiming */}
+        <div className="fixed inset-0 pointer-events-none z-20 touch-none">
+          {/* Right-side Touch Drag Area for Camera Aiming (isolated pointerId, touch-none prevents multi-touch cancellation) */}
           <div
+            data-testid="touch-look-pad"
             onPointerDown={handleLookPointerDown}
             onPointerMove={handleLookPointerMove}
             onPointerUp={handleLookPointerUp}
             onPointerCancel={handleLookPointerUp}
-            className="fixed right-0 top-16 bottom-36 w-1/2 pointer-events-auto"
+            className="fixed left-[34%] right-0 top-14 bottom-0 z-10 pointer-events-auto touch-none"
           />
 
-          {/* Left Virtual Thumbstick for WASD Movement */}
+          {/* Left Virtual Thumbstick for WASD Movement (isolated pointerId) */}
           <div
+            data-testid="touch-move-stick"
             onPointerDown={handleStickPointerDown}
             onPointerMove={handleStickPointerMove}
             onPointerUp={handleStickPointerUp}
             onPointerCancel={handleStickPointerUp}
             aria-label="Movement Thumbstick"
-            className="fixed bottom-8 left-6 w-28 h-28 rounded-full bg-[#070b14]/80 border-2 border-slate-600 flex items-center justify-center pointer-events-auto touch-none"
+            className="fixed bottom-8 left-6 z-20 w-28 h-28 rounded-full bg-[#070b14]/80 border-2 border-slate-600 flex items-center justify-center pointer-events-auto touch-none"
           >
             <div
-              className="w-11 h-11 rounded-full bg-cyan-400/80 border border-white shadow-md"
+              className="w-11 h-11 rounded-full bg-cyan-400/80 border border-white shadow-md pointer-events-none"
               style={{
                 transform: `translate3d(${stickOffset.x}px, ${stickOffset.y}px, 0)`,
               }}
@@ -767,12 +838,15 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
           </div>
 
           {/* Dedicated On-Screen Tactical Action Buttons: FIRE, RELOAD, HOLD/MOVE, FOCUS */}
-          <div className="fixed bottom-28 right-5 flex flex-col items-end gap-2.5 pointer-events-auto">
+          <div className="fixed bottom-28 right-5 z-20 flex flex-col items-end gap-2.5 pointer-events-auto touch-none">
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => actionsRef.current?.toggleFocusMode()}
-                className={`px-4 py-3 rounded font-mono-tabular font-bold text-xs tracking-wider border cursor-pointer ${
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  actionsRef.current?.toggleFocusMode();
+                }}
+                className={`px-4 py-3 rounded font-mono-tabular font-bold text-xs tracking-wider border cursor-pointer touch-none ${
                   hud.isFocusActive
                     ? 'bg-cyan-400 text-slate-950 border-white'
                     : 'bg-[#070b14]/90 text-cyan-300 border-cyan-500/60'
@@ -783,8 +857,11 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
 
               <button
                 type="button"
-                onClick={() => actionsRef.current?.toggleVipCommand()}
-                className={`px-4 py-3 rounded font-mono-tabular font-bold text-xs tracking-wider border cursor-pointer ${
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  actionsRef.current?.toggleVipCommand();
+                }}
+                className={`px-4 py-3 rounded font-mono-tabular font-bold text-xs tracking-wider border cursor-pointer touch-none ${
                   hud.vipCommand === 'MOVE'
                     ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400'
                     : 'bg-amber-500/25 text-amber-200 border-amber-400'
@@ -797,16 +874,22 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => actionsRef.current?.reloadPistol()}
-                className="px-4 py-3.5 rounded bg-[#0f172a]/95 text-amber-300 border border-amber-500/60 font-mono-tabular font-bold text-xs tracking-wider cursor-pointer"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  actionsRef.current?.reloadPistol();
+                }}
+                className="px-4 py-3.5 rounded bg-[#0f172a]/95 text-amber-300 border border-amber-500/60 font-mono-tabular font-bold text-xs tracking-wider cursor-pointer touch-none"
               >
                 RELOAD [R]
               </button>
 
               <button
                 type="button"
-                onClick={() => actionsRef.current?.firePistol()}
-                className="px-6 py-3.5 rounded bg-red-600 active:bg-red-500 text-white border border-red-400 font-display font-bold text-lg tracking-wider cursor-pointer shadow-lg"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  actionsRef.current?.firePistol();
+                }}
+                className="px-6 py-3.5 rounded bg-red-600 active:bg-red-500 text-white border border-red-400 font-display font-bold text-lg tracking-wider cursor-pointer shadow-lg touch-none"
               >
                 FIRE PISTOL
               </button>

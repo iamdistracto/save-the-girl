@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   ALLEY_COVER_NODES,
+  AimAssistCandidate,
   ENCOUNTER_WAVES,
   FOCUS_MAX_DURATION_SEC,
   FOCUS_RECHARGE_RATE,
@@ -21,6 +22,8 @@ import {
   VipCommand,
   calculateAccuracyPercent,
   calculateMissionRank,
+  computeAimAssistAdjustment,
+  dampAngleRad,
   findNearestCoverNode,
   getDistanceRemaining,
   isLaserBodyBlocked,
@@ -55,6 +58,7 @@ export interface LiveHudState {
   activeLaserCount: number;
   maxLaserUrgency: number; // 0 to 1
   isBodyBlockingLaser: boolean;
+  aimAssistLocked: boolean;
   alertBanner: string;
   civilianWarning: string;
   threatsNeutralized: number;
@@ -249,6 +253,10 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       playerPos: new THREE.Vector3(0.65, 0, 2.8),
       yaw: 0,
       pitch: -0.02,
+      targetYaw: 0,
+      targetPitch: -0.02,
+      aimAssistLocked: false,
+      lastAimInputTime: -10,
       playerBobDist: 0,
       cameraTrauma: 0,
       hitstopTimer: 0,
@@ -289,6 +297,29 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       titleOrbitTime: 0,
     };
 
+    const aimAssistCandidates: AimAssistCandidate[] = [];
+
+    function getActiveAimAssist(refYaw: number, refPitch: number) {
+      aimAssistCandidates.length = 0;
+      for (let i = 0; i < activeThreats.length; i++) {
+        const t = activeThreats[i];
+        if (!t.active) continue;
+        const pos = t.group.position;
+        aimAssistCandidates.push({
+          id: t.id,
+          chestPos: { x: pos.x, y: pos.y + 1.24, z: pos.z },
+          headPos: { x: pos.x, y: pos.y + 1.58, z: pos.z },
+        });
+      }
+      return computeAimAssistAdjustment(
+        { x: sim.playerPos.x, y: 1.66, z: sim.playerPos.z },
+        refYaw,
+        refPitch,
+        aimAssistCandidates,
+        0.24
+      );
+    }
+
     function rebuildHitboxList() {
       hitboxes.length = 0;
       for (let i = 0; i < activeThreats.length; i++) {
@@ -305,6 +336,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
 
     function clearActors() {
       activeThreats.forEach((t) => {
+        t.laserLine.visible = false;
         scene.remove(t.group);
         scene.remove(t.laserLine);
       });
@@ -331,8 +363,21 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       rebuildHitboxList();
     }
 
+    // Forward declaration so resetMissionState can always ensure the rAF loop is running
+    let ensureLoopRunning: () => void = () => {};
+
     function resetMissionState() {
       clearActors();
+      for (let i = 0; i < sparkCap; i++) {
+        sparkPool[i].active = false;
+        sparkPool[i].life = 0;
+        _dummyObj.position.set(0, -100, 0);
+        _dummyObj.scale.setScalar(0.001);
+        _dummyObj.updateMatrix();
+        sparkMesh.setMatrixAt(i, _dummyObj.matrix);
+      }
+      sparkMesh.instanceMatrix.needsUpdate = true;
+
       sim.vipPos.set(0, 0, 0);
       sim.vipWalkDistance = 0;
       sim.vipCommand = 'MOVE';
@@ -343,6 +388,10 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       sim.playerPos.set(0.65, 0, 2.8);
       sim.yaw = 0;
       sim.pitch = -0.02;
+      sim.targetYaw = 0;
+      sim.targetPitch = -0.02;
+      sim.aimAssistLocked = false;
+      sim.lastAimInputTime = -10;
       sim.playerBobDist = 0;
       sim.cameraTrauma = 0;
       sim.hitstopTimer = 0;
@@ -352,6 +401,8 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       sim.reloadTimer = 0;
       sim.muzzleFlashTimer = 0;
       sim.pistolRecoil = 0;
+      pistolRig.muzzleFlash.visible = false;
+      muzzlePointLight.intensity = 0;
 
       sim.vestArmor = MAX_VEST_ARMOR;
       sim.focusMeter = 1.0;
@@ -359,6 +410,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       sim.focusToggle = false;
 
       sim.missionTimeSec = 0;
+      sim.lastHudEmitTime = 0;
       sim.triggeredWaveIds.clear();
       sim.pendingSpawns.length = 0;
       sim.shotsFired = 0;
@@ -371,16 +423,28 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       sim.alertTimer = 4.5;
       sim.civilianWarning = '';
       sim.civilianWarningTimer = 0;
+      sim.soundWarningCooldown = 0;
       sim.extractionSequenceActive = false;
       sim.extractionTimer = 0;
 
       vipRig.group.visible = true;
+      vipRig.group.scale.setScalar(1);
+      vipRig.group.rotation.set(0, 0, 0);
       vipRig.group.position.copy(sim.vipPos);
+      vipRig.updateAnimation(0, 'walk', 0, 0);
+      const ringMat = vipRig.escortRing.material as THREE.MeshBasicMaterial;
+      ringMat.color.setHex(0x06b6d4);
+
       suvRig.group.position.set(0, 0, -262.5);
       suvRig.rearDoorPivot.rotation.y = 1.18;
 
+      camera.position.set(sim.playerPos.x, 1.66, sim.playerPos.z);
+      _euler.set(sim.pitch, sim.yaw, 0, 'YXZ');
+      camera.quaternion.setFromEuler(_euler);
+
       spawnCiviliansForZone2();
       emitHudNow();
+      ensureLoopRunning();
     }
 
     function emitHudNow() {
@@ -417,6 +481,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         activeLaserCount,
         maxLaserUrgency,
         isBodyBlockingLaser,
+        aimAssistLocked: sim.aimAssistLocked,
         alertBanner: sim.alertTimer > 0 ? sim.alertBanner : '',
         civilianWarning: sim.civilianWarningTimer > 0 ? sim.civilianWarning : '',
         threatsNeutralized: sim.threatsNeutralized,
@@ -429,6 +494,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       if (document.pointerLockElement) {
         document.exitPointerLock?.();
       }
+      phaseRef.current = 'gameover';
       const progressMeters = Math.max(0, Math.min(TOTAL_ALLEY_LENGTH_M, -sim.vipPos.z));
       const distRem = getDistanceRemaining(progressMeters);
       const accuracyPercent = calculateAccuracyPercent(sim.shotsFired, sim.shotsHit);
@@ -592,6 +658,18 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       if (phaseRef.current === 'title') {
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
+          resetMissionState();
+          phaseRef.current = 'playing';
+          onPhaseChangeRef.current('playing');
+        }
+        return;
+      }
+
+      if (phaseRef.current === 'gameover') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          resetMissionState();
+          phaseRef.current = 'playing';
           onPhaseChangeRef.current('playing');
         }
         return;
@@ -600,8 +678,10 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (phaseRef.current === 'playing') {
           if (document.pointerLockElement) document.exitPointerLock?.();
+          phaseRef.current = 'paused';
           onPhaseChangeRef.current('paused');
         } else if (phaseRef.current === 'paused') {
+          phaseRef.current = 'playing';
           onPhaseChangeRef.current('playing');
         }
         return;
@@ -641,9 +721,15 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
     const handleMouseMove = (e: MouseEvent) => {
       if (phaseRef.current !== 'playing') return;
       if (document.pointerLockElement === renderer.domElement) {
-        const sensitivity = 0.0021;
-        sim.yaw -= e.movementX * sensitivity;
-        sim.pitch = THREE.MathUtils.clamp(sim.pitch - e.movementY * sensitivity, -1.1, 1.15);
+        const assist = getActiveAimAssist(sim.targetYaw, sim.targetPitch);
+        const sensitivity = 0.0021 * assist.frictionMultiplier;
+        sim.targetYaw -= e.movementX * sensitivity;
+        sim.targetPitch = THREE.MathUtils.clamp(
+          sim.targetPitch - e.movementY * sensitivity,
+          -1.1,
+          1.15
+        );
+        sim.lastAimInputTime = sim.missionTimeSec;
       }
     };
 
@@ -713,19 +799,29 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         virtualMove.y = vy;
       },
       addLookDelta: (dx: number, dy: number) => {
-        sim.yaw -= dx * 0.0045;
-        sim.pitch = THREE.MathUtils.clamp(sim.pitch - dy * 0.0045, -1.1, 1.15);
+        if (phaseRef.current !== 'playing') return;
+        const assist = getActiveAimAssist(sim.targetYaw, sim.targetPitch);
+        const sensitivity = 0.0046 * assist.frictionMultiplier;
+        sim.targetYaw -= dx * sensitivity;
+        sim.targetPitch = THREE.MathUtils.clamp(
+          sim.targetPitch - dy * sensitivity,
+          -1.1,
+          1.15
+        );
+        sim.lastAimInputTime = sim.missionTimeSec;
       },
-      resetMission: resetMissionState,
+      resetMission: () => {
+        virtualMove.x = 0;
+        virtualMove.y = 0;
+        keysHeld.clear();
+        resetMissionState();
+      },
     };
 
-    resetMissionState();
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
-
-    // 2. Main Animation & Simulation Loop (with Software-WebGL afterDraw pacing)
-    let frameId = 0;
+    // 2. Main Animation & Simulation Loop (with Software-WebGL afterDraw pacing & zero duplicate loops)
+    let rafId = 0;
+    let timeoutId = 0;
+    let loopScheduled = false;
     let disposed = false;
     const clock = new THREE.Clock();
 
@@ -737,13 +833,36 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         if (disposed) return;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          timeoutId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          timeoutId = window.setTimeout(cb, 80);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      timeoutId = window.setTimeout(poll, 5);
+    }
+
+    function scheduleNextFrame() {
+      if (disposed || loopScheduled) return;
+      loopScheduled = true;
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    ensureLoopRunning = () => {
+      if (disposed) return;
+      clock.getDelta();
+      if (!loopScheduled) {
+        scheduleNextFrame();
+      }
+    };
+
+    resetMissionState();
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
     }
 
     function updateEnvironmentVisuals(dt: number, cameraZ: number) {
@@ -810,6 +929,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
     }
 
     function tick() {
+      loopScheduled = false;
       if (disposed) return;
       const rawDt = clock.getDelta();
       const dt = Math.min(rawDt, 0.05);
@@ -859,6 +979,8 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         }
         sim.pistolRecoil = THREE.MathUtils.damp(sim.pistolRecoil, 0, 16, dt);
         sim.cameraTrauma = Math.max(0, sim.cameraTrauma - dt * 1.9);
+
+        let missionEndedThisTick = false;
 
         if (sim.hitstopTimer > 0) {
           sim.hitstopTimer -= dt;
@@ -1003,6 +1125,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
             if (sim.extractionTimer >= 1.3) {
               vipRig.group.scale.setScalar(1);
               triggerMissionEnd('victory', '', '');
+              missionEndedThisTick = true;
             }
           }
 
@@ -1146,7 +1269,8 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
                     'MISSION FAILED: AGENT DOWN',
                     `${t.label} broke your Kevlar vest at ${getDistanceRemaining(Math.max(0, -sim.vipPos.z))}m`
                   );
-                  return;
+                  missionEndedThisTick = true;
+                  break;
                 } else {
                   sim.alertBanner = `BODY-BLOCKED SHOT! VEST ARMOR ${sim.vestArmor}/${MAX_VEST_ARMOR} REMAINING`;
                   sim.alertTimer = 2.8;
@@ -1158,48 +1282,71 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
                   'MISSION FAILED: VIP LOST',
                   `${t.label} at ${getDistanceRemaining(Math.max(0, -sim.vipPos.z))}m`
                 );
-                return;
+                missionEndedThisTick = true;
+                break;
               }
             }
           }
 
-          if (highestUrgency > 0.15 && sim.soundWarningCooldown <= 0) {
+          if (!missionEndedThisTick && highestUrgency > 0.15 && sim.soundWarningCooldown <= 0) {
             soundEngine.playLaserLockWarning(highestUrgency);
             sim.soundWarningCooldown = Math.max(0.14, 0.45 - highestUrgency * 0.28);
           }
 
           // 5. Update Zone 2 Civilians (raise hands and flee when shots fire or threats active)
-          for (let i = 0; i < activeCivilians.length; i++) {
-            const civ = activeCivilians[i];
-            if (!civ.active) continue;
+          if (!missionEndedThisTick) {
+            for (let i = 0; i < activeCivilians.length; i++) {
+              const civ = activeCivilians[i];
+              if (!civ.active) continue;
 
-            if (activeThreats.length > 0 && Math.abs(civ.group.position.z - sim.vipPos.z) < 28) {
-              civ.fleeing = true;
-            }
-
-            civ.walkPhase += simDt * (civ.fleeing ? 9.5 : 2.8);
-            const legSwing = Math.sin(civ.walkPhase) * (civ.fleeing ? 0.65 : 0.25);
-            civ.leftLeg.rotation.x = legSwing;
-            civ.rightLeg.rotation.x = -legSwing;
-
-            if (civ.fleeing) {
-              // Raise hands up and run toward alley side alcoves
-              civ.leftArm.rotation.x = -2.6;
-              civ.rightArm.rotation.x = -2.6;
-              civ.group.position.x += civ.fleeDirX * 3.1 * simDt;
-              civ.group.rotation.y = civ.fleeDirX > 0 ? Math.PI / 2 : -Math.PI / 2;
-              if (Math.abs(civ.group.position.x) > 4.6) {
-                civ.active = false;
-                civ.group.visible = false;
-                rebuildHitboxList();
+              if (activeThreats.length > 0 && Math.abs(civ.group.position.z - sim.vipPos.z) < 28) {
+                civ.fleeing = true;
               }
-            } else {
-              civ.group.position.x = Math.sin(civ.walkPhase * 0.35) * 1.6;
+
+              civ.walkPhase += simDt * (civ.fleeing ? 9.5 : 2.8);
+              const legSwing = Math.sin(civ.walkPhase) * (civ.fleeing ? 0.65 : 0.25);
+              civ.leftLeg.rotation.x = legSwing;
+              civ.rightLeg.rotation.x = -legSwing;
+
+              if (civ.fleeing) {
+                // Raise hands up and run toward alley side alcoves
+                civ.leftArm.rotation.x = -2.6;
+                civ.rightArm.rotation.x = -2.6;
+                civ.group.position.x += civ.fleeDirX * 3.1 * simDt;
+                civ.group.rotation.y = civ.fleeDirX > 0 ? Math.PI / 2 : -Math.PI / 2;
+                if (Math.abs(civ.group.position.x) > 4.6) {
+                  civ.active = false;
+                  civ.group.visible = false;
+                  rebuildHitboxList();
+                }
+              } else {
+                civ.group.position.x = Math.sin(civ.walkPhase * 0.35) * 1.6;
+              }
             }
           }
         }
 
-        // 6. Update First-Person Camera & Tactical Pistol View-Model
+        // 6. Smooth Camera Damping, Magnetic Aim-Assist, & Tactical Pistol View-Model
+        const assist = getActiveAimAssist(sim.yaw, sim.pitch);
+        sim.aimAssistLocked = assist.locked;
+
+        if (assist.locked && !sim.extractionSequenceActive) {
+          const recentlyAimed = sim.missionTimeSec - sim.lastAimInputTime < 0.45;
+          const pullRate = recentlyAimed ? 5.2 : 2.4;
+          const proximity = Math.max(0, 1 - assist.angularDistance / 0.24);
+          const pullFactor = Math.min(1, dt * pullRate * (0.4 + proximity * 0.6));
+          sim.targetYaw += assist.deltaYaw * pullFactor;
+          sim.targetPitch = THREE.MathUtils.clamp(
+            sim.targetPitch + assist.deltaPitch * pullFactor,
+            -1.1,
+            1.15
+          );
+        }
+
+        // Smooth frame-rate-independent interpolation (damping/lerp) for fluid touch & mouse aiming
+        sim.yaw = dampAngleRad(sim.yaw, sim.targetYaw, 24, dt);
+        sim.pitch = THREE.MathUtils.damp(sim.pitch, sim.targetPitch, 24, dt);
+
         const bobY = Math.sin(sim.playerBobDist * 3.8) * 0.032;
         const bobX = Math.cos(sim.playerBobDist * 1.9) * 0.018;
         const shakeSq = sim.cameraTrauma * sim.cameraTrauma;
@@ -1242,19 +1389,16 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         }
       }
 
-      if (isSoftwareGl) {
-        afterDraw(tick);
-      } else {
-        frameId = requestAnimationFrame(tick);
-      }
+      scheduleNextFrame();
     }
 
-    frameId = requestAnimationFrame(tick);
+    scheduleNextFrame();
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
+      loopScheduled = false;
+      cancelAnimationFrame(rafId);
+      clearTimeout(timeoutId);
       resizeObserver.disconnect();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);

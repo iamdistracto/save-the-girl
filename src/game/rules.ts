@@ -1,0 +1,509 @@
+export type VipCommand = 'MOVE' | 'HOLD';
+export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+export type GameOutcome = 'none' | 'victory' | 'vip_lost' | 'agent_down';
+export type ThreatArchetype = 'rooftop_sniper' | 'doorway_ambusher' | 'car_flanker';
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface CoverNode {
+  id: string;
+  zProgress: number; // 0 to 260m
+  x: number;
+  z: number;
+  label: string;
+}
+
+export interface WaveThreatSpec {
+  id: string;
+  archetype: ThreatArchetype;
+  label: string;
+  spawnPos: Vec3;
+  patrolOffset: Vec3;
+  delaySec: number;
+}
+
+export interface EncounterWave {
+  id: string;
+  triggerMeters: number; // Progress meters (0 -> 260) where wave triggers
+  zone: 1 | 2 | 3;
+  alertText: string;
+  threats: WaveThreatSpec[];
+}
+
+export interface MissionStatsSnapshot {
+  outcome: GameOutcome;
+  failureReason: string;
+  killerLabel: string;
+  failureDistanceRemaining: number;
+  completionTimeSec: number;
+  shotsFired: number;
+  shotsHit: number;
+  accuracyPercent: number;
+  threatsNeutralized: number;
+  bodyBlocks: number;
+  civilianPenalties: number;
+  score: number;
+  rank: 'S' | 'A' | 'B' | 'C';
+}
+
+export const TOTAL_ALLEY_LENGTH_M = 260;
+export const MAGAZINE_SIZE = 12;
+export const RELOAD_DURATION_SEC = 1.2;
+export const LASER_LOCK_DURATION_SEC = 1.6;
+export const FOCUS_MAX_DURATION_SEC = 2.5;
+export const FOCUS_RECHARGE_RATE = 0.35; // per second (recharges full bar in ~7s)
+export const FOCUS_TIME_SCALE = 0.5;
+export const MAX_VEST_ARMOR = 3;
+
+// Tuned so 260m walk (~242s walking) + 15 tactical HOLD engagements (~85s) = ~327s (5m 27s)
+export const VIP_MOVE_SPEED_MPS = 1.07;
+export const VIP_COVER_SPRINT_SPEED_MPS = 3.4;
+export const PLAYER_MOVE_SPEED_MPS = 5.2;
+
+export function getZoneForProgress(progressMeters: number): {
+  zone: 1 | 2 | 3;
+  name: string;
+  subtitle: string;
+} {
+  const clamped = Math.max(0, Math.min(TOTAL_ALLEY_LENGTH_M, progressMeters));
+  if (clamped < 80) {
+    return {
+      zone: 1,
+      name: 'ZONE 1 · BACKSTAGE SERVICE EXIT',
+      subtitle: 'Dumpsters, steam vents & flickering sodium lamps',
+    };
+  }
+  if (clamped < 180) {
+    return {
+      zone: 2,
+      name: 'ZONE 2 · NEON MID-ALLEY CORRIDOR',
+      subtitle: 'Overhead walkways, recessed doorways & civilian traffic',
+    };
+  }
+  return {
+    zone: 3,
+    name: 'ZONE 3 · EXTRACTION AMBUSH STRETCH',
+    subtitle: 'Barricaded choke point to waiting armored SUV',
+  };
+}
+
+export function getDistanceRemaining(progressMeters: number): number {
+  return Math.max(0, Math.round(TOTAL_ALLEY_LENGTH_M - progressMeters));
+}
+
+export function formatMissionTimer(seconds: number): string {
+  const totalSec = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+/**
+ * Checks whether the player's body cylinder intercepts a 3D laser beam segment
+ * between a threat's muzzle and the VIP target point.
+ */
+export function isLaserBodyBlocked(
+  muzzle: Vec3,
+  vipTarget: Vec3,
+  playerFootPos: Vec3,
+  playerRadius = 0.68,
+  playerHeight = 1.85
+): { blocked: boolean; hitFraction: number; interceptPoint: Vec3 } {
+  const dx = vipTarget.x - muzzle.x;
+  const dy = vipTarget.y - muzzle.y;
+  const dz = vipTarget.z - muzzle.z;
+
+  // Check XZ 2D projection distance from player center to laser segment
+  const segLenSqXZ = dx * dx + dz * dz;
+  if (segLenSqXZ < 0.0001) {
+    return { blocked: false, hitFraction: 1, interceptPoint: vipTarget };
+  }
+
+  const px = playerFootPos.x - muzzle.x;
+  const pz = playerFootPos.z - muzzle.z;
+  const rawT = (px * dx + pz * dz) / segLenSqXZ;
+  if (rawT < 0.08 || rawT > 0.98) {
+    return { blocked: false, hitFraction: 1, interceptPoint: vipTarget };
+  }
+  const t = Math.max(0.08, Math.min(0.98, rawT));
+
+  const closestX = muzzle.x + dx * t;
+  const closestY = muzzle.y + dy * t;
+  const closestZ = muzzle.z + dz * t;
+
+  const distSqXZ =
+    (playerFootPos.x - closestX) * (playerFootPos.x - closestX) +
+    (playerFootPos.z - closestZ) * (playerFootPos.z - closestZ);
+
+  const withinCylinderXZ = distSqXZ <= playerRadius * playerRadius;
+  // Allow intercepting both street-level and rooftop sniper angles along the firing corridor
+  const withinCorridorY =
+    closestY >= playerFootPos.y - 0.2 && closestY <= playerFootPos.y + playerHeight + 2.2;
+
+  if (withinCylinderXZ && withinCorridorY) {
+    const vestY = Math.min(closestY, playerFootPos.y + 1.32);
+    return {
+      blocked: true,
+      hitFraction: t,
+      interceptPoint: { x: closestX, y: vestY, z: closestZ },
+    };
+  }
+
+  return {
+    blocked: false,
+    hitFraction: 1,
+    interceptPoint: vipTarget,
+  };
+}
+
+export function calculateAccuracyPercent(shotsFired: number, shotsHit: number): number {
+  if (shotsFired <= 0) return 100;
+  return Math.min(100, Math.round((shotsHit / shotsFired) * 100));
+}
+
+export function calculateMissionRank(params: {
+  outcome: GameOutcome;
+  completionTimeSec: number;
+  accuracyPercent: number;
+  threatsNeutralized: number;
+  bodyBlocks: number;
+  civilianPenalties: number;
+}): { score: number; rank: 'S' | 'A' | 'B' | 'C' } {
+  if (params.outcome !== 'victory') {
+    const partialScore = Math.max(
+      0,
+      params.threatsNeutralized * 150 + params.bodyBlocks * 200 - params.civilianPenalties * 500
+    );
+    return { score: partialScore, rank: 'C' };
+  }
+
+  const baseVictoryBonus = 2500;
+  const threatScore = params.threatsNeutralized * 200;
+  const accuracyScore = params.accuracyPercent * 18;
+  const bodyBlockBonus = params.bodyBlocks * 350;
+  // Target par time is 330s (5m30s); faster or clean tactical runs get time bonus
+  const timeBonus = Math.max(0, Math.round((420 - params.completionTimeSec) * 6));
+  const penalty = params.civilianPenalties * 600;
+
+  const score = Math.max(
+    0,
+    baseVictoryBonus + threatScore + accuracyScore + bodyBlockBonus + timeBonus - penalty
+  );
+
+  let rank: 'S' | 'A' | 'B' | 'C' = 'C';
+  if (params.civilianPenalties === 0 && score >= 6800 && params.accuracyPercent >= 65) {
+    rank = 'S';
+  } else if (score >= 5400) {
+    rank = 'A';
+  } else if (score >= 3800) {
+    rank = 'B';
+  }
+
+  return { score, rank };
+}
+
+/**
+ * Generates cover nodes along the 260m alley so when the player commands HOLD,
+ * the VIP smoothly ducks behind the nearest cover prop.
+ */
+export const ALLEY_COVER_NODES: CoverNode[] = [
+  { id: 'cov-1', zProgress: 14, x: -2.2, z: -14, label: 'Steel Dumpster' },
+  { id: 'cov-2', zProgress: 32, x: 2.3, z: -32, label: 'HVAC Transformer Box' },
+  { id: 'cov-3', zProgress: 52, x: -2.4, z: -52, label: 'Loading Dock Pillar' },
+  { id: 'cov-4', zProgress: 72, x: 2.2, z: -72, label: 'Utility Container' },
+  { id: 'cov-5', zProgress: 94, x: -2.5, z: -94, label: 'Parked Sedan' },
+  { id: 'cov-6', zProgress: 116, x: 2.5, z: -116, label: 'Armored Courier Van' },
+  { id: 'cov-7', zProgress: 138, x: -2.4, z: -138, label: 'Concrete Planter Wall' },
+  { id: 'cov-8', zProgress: 160, x: 2.4, z: -160, label: 'Parked Police Cruiser' },
+  { id: 'cov-9', zProgress: 182, x: -2.2, z: -182, label: 'Roadwork Jersey Barrier' },
+  { id: 'cov-10', zProgress: 204, x: 2.3, z: -204, label: 'Armored Utility Truck' },
+  { id: 'cov-11', zProgress: 226, x: -2.2, z: -226, label: 'Reinforced Concrete Block' },
+  { id: 'cov-12', zProgress: 245, x: 2.1, z: -245, label: 'Security Barricade' },
+];
+
+export function findNearestCoverNode(progressMeters: number): CoverNode {
+  let best = ALLEY_COVER_NODES[0];
+  let bestDist = Math.abs(progressMeters - best.zProgress);
+  for (let i = 1; i < ALLEY_COVER_NODES.length; i++) {
+    const node = ALLEY_COVER_NODES[i];
+    // Prefer cover slightly ahead or right alongside the VIP
+    const delta = node.zProgress - progressMeters;
+    const weightedDist = delta >= -4 ? Math.abs(delta) : Math.abs(delta) * 1.4;
+    if (weightedDist < bestDist) {
+      bestDist = weightedDist;
+      best = node;
+    }
+  }
+  return best;
+}
+
+/**
+ * Escalating encounter waves across the 260m alley.
+ */
+export const ENCOUNTER_WAVES: EncounterWave[] = [
+  // ZONE 1: 0m - 80m (Backstage exit)
+  {
+    id: 'wave-1',
+    triggerMeters: 12,
+    zone: 1,
+    alertText: 'LASER CONTACT — FIRE ESCAPE BALCONY AHEAD',
+    threats: [
+      {
+        id: 't-1a',
+        archetype: 'rooftop_sniper',
+        label: 'Fire Escape Sniper',
+        spawnPos: { x: -4.2, y: 4.8, z: -34 },
+        patrolOffset: { x: 0.6, y: 0, z: 0 },
+        delaySec: 0.2,
+      },
+    ],
+  },
+  {
+    id: 'wave-2',
+    triggerMeters: 34,
+    zone: 1,
+    alertText: 'SERVICE DOORWAY MOVEMENT — RIGHT FLANK',
+    threats: [
+      {
+        id: 't-2a',
+        archetype: 'doorway_ambusher',
+        label: 'Backstage Doorway Gunman',
+        spawnPos: { x: 4.3, y: 0, z: -56 },
+        patrolOffset: { x: -1.1, y: 0, z: 0.5 },
+        delaySec: 0.1,
+      },
+      {
+        id: 't-2b',
+        archetype: 'rooftop_sniper',
+        label: 'Vent Shaft Marksman',
+        spawnPos: { x: 4.1, y: 5.5, z: -64 },
+        patrolOffset: { x: -0.5, y: 0, z: 0 },
+        delaySec: 1.4,
+      },
+    ],
+  },
+  {
+    id: 'wave-3',
+    triggerMeters: 58,
+    zone: 1,
+    alertText: 'CROSSFIRE LOCK — ROOFTOP & DUMPSTER ALCOVE',
+    threats: [
+      {
+        id: 't-3a',
+        archetype: 'rooftop_sniper',
+        label: 'Rooftop Sniper',
+        spawnPos: { x: -4.3, y: 6.2, z: -84 },
+        patrolOffset: { x: 0.7, y: 0, z: 0 },
+        delaySec: 0.1,
+      },
+      {
+        id: 't-3b',
+        archetype: 'doorway_ambusher',
+        label: 'Loading Bay Ambusher',
+        spawnPos: { x: -4.2, y: 0, z: -78 },
+        patrolOffset: { x: 1.3, y: 0, z: -0.4 },
+        delaySec: 0.9,
+      },
+    ],
+  },
+
+  // ZONE 2: 80m - 180m (Neon Mid-Alley with Civilians, Overhead Walkways, Parked Cars)
+  {
+    id: 'wave-4',
+    triggerMeters: 84,
+    zone: 2,
+    alertText: 'ZONE 2 ENTERED — OVERHEAD WALKWAY SNIPER & CIVILIANS',
+    threats: [
+      {
+        id: 't-4a',
+        archetype: 'rooftop_sniper',
+        label: 'Overhead Walkway Sniper',
+        spawnPos: { x: 0.2, y: 5.4, z: -110 },
+        patrolOffset: { x: 1.8, y: 0, z: 0 },
+        delaySec: 0.2,
+      },
+      {
+        id: 't-4b',
+        archetype: 'car_flanker',
+        label: 'Parked Sedan Gunman',
+        spawnPos: { x: -2.3, y: 0, z: -106 },
+        patrolOffset: { x: 1.4, y: 0, z: 0 },
+        delaySec: 1.1,
+      },
+    ],
+  },
+  {
+    id: 'wave-5',
+    triggerMeters: 112,
+    zone: 2,
+    alertText: 'AMBUSH FROM RECESSED CLUB DOORWAYS',
+    threats: [
+      {
+        id: 't-5a',
+        archetype: 'doorway_ambusher',
+        label: 'Neon Arcade Doorway Gunman',
+        spawnPos: { x: -4.4, y: 0, z: -134 },
+        patrolOffset: { x: 1.4, y: 0, z: 0.4 },
+        delaySec: 0.1,
+      },
+      {
+        id: 't-5b',
+        archetype: 'doorway_ambusher',
+        label: 'Alley Exit Enforcer',
+        spawnPos: { x: 4.4, y: 0, z: -138 },
+        patrolOffset: { x: -1.3, y: 0, z: -0.3 },
+        delaySec: 0.8,
+      },
+    ],
+  },
+  {
+    id: 'wave-6',
+    triggerMeters: 138,
+    zone: 2,
+    alertText: 'MULTI-ELEVATION LOCK — BALCONY & COURIER VAN',
+    threats: [
+      {
+        id: 't-6a',
+        archetype: 'rooftop_sniper',
+        label: 'Neon Sign Balcony Sniper',
+        spawnPos: { x: 4.2, y: 6.4, z: -164 },
+        patrolOffset: { x: -0.6, y: 0, z: 0 },
+        delaySec: 0.1,
+      },
+      {
+        id: 't-6b',
+        archetype: 'car_flanker',
+        label: 'Cruiser Cover Hitman',
+        spawnPos: { x: 2.1, y: 0, z: -158 },
+        patrolOffset: { x: -1.5, y: 0, z: 0 },
+        delaySec: 0.7,
+      },
+      {
+        id: 't-6c',
+        archetype: 'rooftop_sniper',
+        label: 'West Roof Marksman',
+        spawnPos: { x: -4.2, y: 5.8, z: -168 },
+        patrolOffset: { x: 0.5, y: 0, z: 0 },
+        delaySec: 1.6,
+      },
+    ],
+  },
+  {
+    id: 'wave-7',
+    triggerMeters: 164,
+    zone: 2,
+    alertText: 'CATWALK OVERWATCH — USE FOCUS MODE IF OVERWHELMED',
+    threats: [
+      {
+        id: 't-7a',
+        archetype: 'rooftop_sniper',
+        label: 'Catwalk Overwatch Sniper',
+        spawnPos: { x: -1.4, y: 5.6, z: -190 },
+        patrolOffset: { x: 2.2, y: 0, z: 0 },
+        delaySec: 0.1,
+      },
+      {
+        id: 't-7b',
+        archetype: 'doorway_ambusher',
+        label: 'Substation Doorway Gunman',
+        spawnPos: { x: 4.3, y: 0, z: -186 },
+        patrolOffset: { x: -1.4, y: 0, z: 0 },
+        delaySec: 0.9,
+      },
+    ],
+  },
+
+  // ZONE 3: 180m - 260m (Narrow Ambush Stretch to Extraction SUV)
+  {
+    id: 'wave-8',
+    triggerMeters: 188,
+    zone: 3,
+    alertText: 'ZONE 3 CHOKE POINT — BARRICADE SQUAD DETECTED',
+    threats: [
+      {
+        id: 't-8a',
+        archetype: 'car_flanker',
+        label: 'Barricade Enforcer',
+        spawnPos: { x: -1.9, y: 0, z: -210 },
+        patrolOffset: { x: 1.5, y: 0, z: 0 },
+        delaySec: 0.1,
+      },
+      {
+        id: 't-8b',
+        archetype: 'rooftop_sniper',
+        label: 'East Ledge Sniper',
+        spawnPos: { x: 4.1, y: 6.0, z: -216 },
+        patrolOffset: { x: -0.5, y: 0, z: 0 },
+        delaySec: 0.6,
+      },
+      {
+        id: 't-8c',
+        archetype: 'doorway_ambusher',
+        label: 'Breach Doorway Gunman',
+        spawnPos: { x: -4.3, y: 0, z: -214 },
+        patrolOffset: { x: 1.3, y: 0, z: 0 },
+        delaySec: 1.2,
+      },
+    ],
+  },
+  {
+    id: 'wave-9',
+    triggerMeters: 214,
+    zone: 3,
+    alertText: 'EXTRACTION CORRIDOR — SNIPER & FLANKER PAIR',
+    threats: [
+      {
+        id: 't-9a',
+        archetype: 'rooftop_sniper',
+        label: 'Hotel Overlook Sniper',
+        spawnPos: { x: -4.2, y: 6.8, z: -238 },
+        patrolOffset: { x: 0.6, y: 0, z: 0 },
+        delaySec: 0.1,
+      },
+      {
+        id: 't-9b',
+        archetype: 'car_flanker',
+        label: 'Armored Truck Flanker',
+        spawnPos: { x: 2.0, y: 0, z: -234 },
+        patrolOffset: { x: -1.6, y: 0, z: 0 },
+        delaySec: 0.7,
+      },
+    ],
+  },
+  {
+    id: 'wave-10-final',
+    triggerMeters: 236,
+    zone: 3,
+    alertText: 'FINAL 3-THREAT EXTRACTION AMBUSH — PROTECT THE VIP!',
+    threats: [
+      {
+        id: 't-10a',
+        archetype: 'rooftop_sniper',
+        label: 'Extraction Overlook Sniper',
+        spawnPos: { x: 0.0, y: 6.2, z: -254 },
+        patrolOffset: { x: 1.6, y: 0, z: 0 },
+        delaySec: 0.1,
+      },
+      {
+        id: 't-10b',
+        archetype: 'doorway_ambusher',
+        label: 'Left Barricade Hitman',
+        spawnPos: { x: -4.1, y: 0, z: -250 },
+        patrolOffset: { x: 1.5, y: 0, z: 0 },
+        delaySec: 0.35,
+      },
+      {
+        id: 't-10c',
+        archetype: 'car_flanker',
+        label: 'Right Barricade Gunman',
+        spawnPos: { x: 3.4, y: 0, z: -251 },
+        patrolOffset: { x: -1.4, y: 0, z: 0 },
+        delaySec: 0.6,
+      },
+    ],
+  },
+];

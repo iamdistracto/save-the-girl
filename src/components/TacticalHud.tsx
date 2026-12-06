@@ -4,6 +4,7 @@ import {
   LASER_LOCK_DURATION_SEC,
   MissionStatsSnapshot,
   formatMissionTimer,
+  getVipExtractionQuote,
   getZoneForProgress,
 } from '../game/rules';
 import { EscortViewportActions, LiveHudState } from './EscortViewport';
@@ -305,6 +306,19 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
                 260M MIDNIGHT ALLEY ESCORT · 3 ZONES · ZERO TOLERANCE
               </text>
             </svg>
+
+            {/* Subtle Creator Identity Beneath Title Subtitle */}
+            <div className="mt-1.5 pl-[68px] sm:pl-[74px] flex items-center gap-2.5 text-[11px] font-mono-tabular tracking-[0.2em] text-slate-400">
+              <span>CREATED BY DISTRACTO</span>
+              <a
+                href="https://github.com/iamdistracto"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2 py-0.5 rounded bg-slate-900/90 border border-slate-700/80 hover:border-cyan-400/70 text-cyan-300/90 hover:text-cyan-200 tracking-wider transition-colors"
+              >
+                @iamdistracto
+              </a>
+            </div>
           </div>
 
           <p className="text-slate-300 text-sm md:text-base leading-relaxed mb-7 max-w-md">
@@ -373,10 +387,23 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
           </div>
         </div>
 
-        {/* Flat Borderless Control Hint Line in Bottom Safe Margin */}
-        <div className="text-xs font-mono-tabular text-slate-400 tracking-wide hud-stroke">
-          WASD Move · Mouse Aim &amp; Left Click Fire · E / Right Click Toggle [MOVE / HOLD] · R
-          Reload (12 Rds) · Shift Focus Mode (50% Time) · P Pause
+        {/* Flat Borderless Control Hint Line & Understated Creator Credit in Bottom Safe Margin */}
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-mono-tabular text-slate-400 tracking-wide hud-stroke pointer-events-auto">
+          <span>
+            WASD Move · Mouse Aim &amp; Left Click Fire · E / Right Click Toggle [MOVE / HOLD] · R
+            Reload (12 Rds) · Shift Focus Mode (50% Time) · P Pause
+          </span>
+          <span className="text-[11px] tracking-[0.18em] text-slate-400/90">
+            CREATED BY <strong className="text-slate-200 font-semibold">DISTRACTO</strong> ·{' '}
+            <a
+              href="https://github.com/iamdistracto"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-cyan-400/90 hover:text-cyan-300 transition-colors"
+            >
+              @iamdistracto
+            </a>
+          </span>
         </div>
       </main>
     );
@@ -547,6 +574,10 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
     }
 
     // VICTORY DEBRIEF CARD
+    const vipQuote =
+      endSnapshot.vipThankYouQuote ||
+      getVipExtractionQuote(endSnapshot.rank, endSnapshot.bodyBlocks);
+
     return (
       <div
         role="dialog"
@@ -554,8 +585,8 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
         aria-label="Mission Debrief"
         className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#050811]/90 pointer-events-auto"
       >
-        <div className="w-full max-w-xl bg-[#0b111e] border border-cyan-500/50 rounded p-8 shadow-2xl">
-          <div className="flex items-start justify-between gap-4 mb-6">
+        <div className="relative w-full max-w-xl bg-[#0b111e] border border-cyan-500/50 rounded p-8 shadow-2xl">
+          <div className="flex items-start justify-between gap-4 mb-4">
             <div>
               <div className="text-xs font-mono-tabular text-cyan-400 tracking-widest mb-1">
                 ARMORED SUV EXTRACTION COMPLETE · 0M REMAINING
@@ -573,6 +604,19 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
                 {endSnapshot.rank}
               </div>
             </div>
+          </div>
+
+          {/* VIP Thank-You Quote Displayed at the Top of the Victory Card */}
+          <div
+            data-testid="victory-vip-quote"
+            className="mb-5 px-4 py-3 rounded bg-[#0f172a]/90 border-l-2 border-amber-400/85 text-slate-200"
+          >
+            <div className="text-[10px] font-mono-tabular text-amber-300/90 tracking-widest mb-1">
+              THE VIP · EXTRACTION DEBRIEF
+            </div>
+            <p className="text-sm sm:text-base italic text-slate-100 leading-relaxed">
+              &ldquo;{vipQuote}&rdquo;
+            </p>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6 border-y border-slate-800 py-5">
@@ -602,7 +646,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-400 mb-7">
+          <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-400 mb-6">
             <span>
               CIVILIAN INCIDENTS: <strong className="text-slate-200">{endSnapshot.civilianPenalties}</strong>
             </span>
@@ -634,6 +678,18 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             >
               TITLE SCREEN
             </button>
+          </div>
+
+          {/* Tasteful Corner Creator Credit */}
+          <div className="mt-4 flex items-center justify-end">
+            <a
+              href="https://github.com/iamdistracto"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[10px] font-mono-tabular tracking-[0.2em] text-slate-500 hover:text-cyan-400 transition-colors"
+            >
+              BY DISTRACTO · @iamdistracto
+            </a>
           </div>
         </div>
       </div>
@@ -831,76 +887,96 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
           </div>
         )}
 
-        {hud.alertBanner && !hud.civilianWarning && hud.activeLaserCount === 0 && (
-          <div className="bg-[#070b14]/90 backdrop-blur-md border border-slate-700 text-cyan-300 font-mono-tabular text-xs tracking-wider px-4 py-1.5 rounded whitespace-nowrap">
-            {hud.alertBanner}
-          </div>
-        )}
+        {hud.alertBanner &&
+          !hud.civilianWarning &&
+          hud.activeLaserCount === 0 &&
+          !hud.isExtractionCinematic && (
+            <div className="bg-[#070b14]/90 backdrop-blur-md border border-slate-700 text-cyan-300 font-mono-tabular text-xs tracking-wider px-4 py-1.5 rounded whitespace-nowrap">
+              {hud.alertBanner}
+            </div>
+          )}
       </div>
 
-      {/* CENTER CROSSHAIR & GAZE-ROUTED RELOAD / LASER-LOCK / AIM-ASSIST RETICLE */}
-      <div
-        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
-        aria-hidden="true"
-      >
-        <svg viewBox="0 0 64 64" className="w-12 h-12">
-          {/* Outer Dark Silhouette for Contrast */}
-          <circle
-            cx="32"
-            cy="32"
-            r="16"
-            fill="none"
-            stroke="#000000"
-            strokeWidth="3"
-            opacity="0.65"
-          />
-          {/* Active Reticle Ring */}
-          <circle
-            cx="32"
-            cy="32"
-            r="16"
-            fill="none"
-            stroke={
-              hud.isReloading
-                ? '#f59e0b'
-                : hud.aimAssistLocked
-                ? '#34d399'
-                : hud.activeLaserCount > 0
-                ? '#ef4444'
-                : '#22d3ee'
-            }
-            strokeWidth={hud.aimAssistLocked ? '2.2' : '1.5'}
-            strokeDasharray={hud.isReloading ? `${Math.round(hud.reloadProgress * 100)} 100` : undefined}
-          />
-          {/* Magnetic Aim-Assist Lock Brackets */}
-          {hud.aimAssistLocked && (
-            <g stroke="#34d399" strokeWidth="1.8" fill="none">
-              <path d="M22 25 L22 22 L25 22" />
-              <path d="M42 25 L42 22 L39 22" />
-              <path d="M22 39 L22 42 L25 42" />
-              <path d="M42 39 L42 42 L39 42" />
-            </g>
+      {/* CINEMATIC VIP EXTRACTION DIALOGUE SUBTITLE (Shown during the ~2.5s extraction beat at 0m) */}
+      {hud.isExtractionCinematic && hud.extractionDialogue && (
+        <div
+          data-testid="extraction-dialogue-subtitle"
+          className="fixed bottom-16 sm:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-xl bg-[#070b14]/92 backdrop-blur-md border border-amber-400/70 rounded-lg px-5 py-3.5 shadow-[0_0_28px_rgba(245,158,11,0.25)] pointer-events-none text-center"
+        >
+          <div className="text-[10px] font-mono-tabular font-bold text-amber-300 tracking-[0.22em] mb-1">
+            THE VIP · ARMORED SUV EXTRACTION POINT
+          </div>
+          <p className="text-sm sm:text-base md:text-lg font-medium italic text-white leading-snug">
+            &ldquo;{hud.extractionDialogue}&rdquo;
+          </p>
+        </div>
+      )}
+
+      {/* CENTER CROSSHAIR & GAZE-ROUTED RELOAD / LASER-LOCK / AIM-ASSIST RETICLE (Hidden during extraction beat) */}
+      {!hud.isExtractionCinematic && (
+        <div
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 64 64" className="w-12 h-12">
+            {/* Outer Dark Silhouette for Contrast */}
+            <circle
+              cx="32"
+              cy="32"
+              r="16"
+              fill="none"
+              stroke="#000000"
+              strokeWidth="3"
+              opacity="0.65"
+            />
+            {/* Active Reticle Ring */}
+            <circle
+              cx="32"
+              cy="32"
+              r="16"
+              fill="none"
+              stroke={
+                hud.isReloading
+                  ? '#f59e0b'
+                  : hud.aimAssistLocked
+                  ? '#34d399'
+                  : hud.activeLaserCount > 0
+                  ? '#ef4444'
+                  : '#22d3ee'
+              }
+              strokeWidth={hud.aimAssistLocked ? '2.2' : '1.5'}
+              strokeDasharray={hud.isReloading ? `${Math.round(hud.reloadProgress * 100)} 100` : undefined}
+            />
+            {/* Magnetic Aim-Assist Lock Brackets */}
+            {hud.aimAssistLocked && (
+              <g stroke="#34d399" strokeWidth="1.8" fill="none">
+                <path d="M22 25 L22 22 L25 22" />
+                <path d="M42 25 L42 22 L39 22" />
+                <path d="M22 39 L22 42 L25 42" />
+                <path d="M42 39 L42 42 L39 42" />
+              </g>
+            )}
+            <line x1="32" y1="8" x2="32" y2="18" stroke="#f8fafc" strokeWidth="1.5" />
+            <line x1="32" y1="46" x2="32" y2="56" stroke="#f8fafc" strokeWidth="1.5" />
+            <line x1="8" y1="32" x2="18" y2="32" stroke="#f8fafc" strokeWidth="1.5" />
+            <line x1="46" y1="32" x2="56" y2="32" stroke="#f8fafc" strokeWidth="1.5" />
+            <circle
+              cx="32"
+              cy="32"
+              r={hud.aimAssistLocked ? '2.6' : '2'}
+              fill={hud.aimAssistLocked ? '#34d399' : '#ef4444'}
+            />
+          </svg>
+          {hud.isReloading && (
+            <span className="text-[11px] font-mono-tabular font-bold text-amber-400 tracking-widest mt-1 hud-stroke">
+              RELOADING...
+            </span>
           )}
-          <line x1="32" y1="8" x2="32" y2="18" stroke="#f8fafc" strokeWidth="1.5" />
-          <line x1="32" y1="46" x2="32" y2="56" stroke="#f8fafc" strokeWidth="1.5" />
-          <line x1="8" y1="32" x2="18" y2="32" stroke="#f8fafc" strokeWidth="1.5" />
-          <line x1="46" y1="32" x2="56" y2="32" stroke="#f8fafc" strokeWidth="1.5" />
-          <circle
-            cx="32"
-            cy="32"
-            r={hud.aimAssistLocked ? '2.6' : '2'}
-            fill={hud.aimAssistLocked ? '#34d399' : '#ef4444'}
-          />
-        </svg>
-        {hud.isReloading && (
-          <span className="text-[11px] font-mono-tabular font-bold text-amber-400 tracking-widest mt-1 hud-stroke">
-            RELOADING...
-          </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* MOBILE / TOUCH CONTROLS LAYER (Left Virtual Thumbstick, Right Aim Drag Area, Sleek Circular Icon Buttons) */}
-      {showTouchControls && (
+      {showTouchControls && !hud.isExtractionCinematic && (
         <div className="fixed inset-0 pointer-events-none z-20 touch-none">
           {/* Right-side Touch Drag Area for Camera Aiming (isolated touch.identifier, touch-none prevents multi-touch cancellation) */}
           <div

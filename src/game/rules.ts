@@ -48,6 +48,27 @@ export interface MissionStatsSnapshot {
   civilianPenalties: number;
   score: number;
   rank: 'S' | 'A' | 'B' | 'C';
+  vipThankYouQuote?: string;
+}
+
+/**
+ * Returns the VIP's spoken thank-you dialogue upon reaching the armored extraction SUV at 0m,
+ * tailored to the player's earned rank and whether they cleared the alley untouched (0 body-blocks).
+ */
+export function getVipExtractionQuote(
+  rank: 'S' | 'A' | 'B' | 'C',
+  bodyBlocks: number
+): string {
+  if (rank === 'S' && bodyBlocks === 0) {
+    return 'Not a single scratch... You cleared the whole alley like a ghost. I owe you my life—thank you.';
+  }
+  if (rank === 'S') {
+    return 'You stepped right into that sniper fire for me... Unbelievable protection. I owe you my life. Thank you.';
+  }
+  if (rank === 'A') {
+    return 'We made it... That crossfire was intense, but you never let them touch me. I owe you my life. Thank you.';
+  }
+  return 'We made it... I owe you my life. Thank you.';
 }
 
 export const TOTAL_ALLEY_LENGTH_M = 260;

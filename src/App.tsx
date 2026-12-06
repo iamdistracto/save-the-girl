@@ -44,6 +44,8 @@ const INITIAL_HUD_STATE: LiveHudState = {
   threatsNeutralized: 0,
   bodyBlocks: 0,
   pointerLocked: false,
+  isExtractionCinematic: false,
+  extractionDialogue: '',
 };
 
 export default function App() {

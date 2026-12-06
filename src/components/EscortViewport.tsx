@@ -28,6 +28,7 @@ import {
   getCoverBoxHalfExtents,
   getDistanceRemaining,
   getVipCoverHoldTarget,
+  getVipExtractionQuote,
   isLaserBodyBlocked,
   resolveCoverObstacleCollision,
 } from '../game/rules';
@@ -67,6 +68,8 @@ export interface LiveHudState {
   threatsNeutralized: number;
   bodyBlocks: number;
   pointerLocked: boolean;
+  isExtractionCinematic: boolean;
+  extractionDialogue: string;
 }
 
 export interface EscortViewportActions {
@@ -282,6 +285,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
 
       extractionSequenceActive: false,
       extractionTimer: 0,
+      extractionDialogue: '',
       pointerLocked: false,
       lastHudEmitTime: 0,
       titleOrbitTime: 0,
@@ -416,6 +420,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       sim.soundWarningCooldown = 0;
       sim.extractionSequenceActive = false;
       sim.extractionTimer = 0;
+      sim.extractionDialogue = '';
 
       vipRig.group.visible = true;
       vipRig.group.scale.setScalar(1);
@@ -477,6 +482,8 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         threatsNeutralized: sim.threatsNeutralized,
         bodyBlocks: sim.bodyBlocks,
         pointerLocked: sim.pointerLocked,
+        isExtractionCinematic: sim.extractionSequenceActive,
+        extractionDialogue: sim.extractionSequenceActive ? sim.extractionDialogue : '',
       });
     }
 
@@ -501,6 +508,11 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         soundEngine.playFlatlineDefeatSting();
       }
 
+      const vipThankYouQuote =
+        outcome === 'victory'
+          ? sim.extractionDialogue || getVipExtractionQuote(rank, sim.bodyBlocks)
+          : undefined;
+
       onMissionEndRef.current({
         outcome,
         failureReason,
@@ -515,6 +527,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         civilianPenalties: sim.civilianPenalties,
         score,
         rank,
+        vipThankYouQuote,
       });
       onPhaseChangeRef.current('gameover');
     }
@@ -1104,14 +1117,33 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
             const ringMat = vipRig.escortRing.material as THREE.MeshBasicMaterial;
             ringMat.color.setHex(sim.vipCommand === 'MOVE' ? 0x06b6d4 : 0xf59e0b);
 
-            // Check if VIP has reached 0m (260m progressed) and boards the armored SUV!
+            // Check if VIP has reached 0m (260m progressed) and trigger the 2.5s cinematic extraction beat!
             const progressMeters = Math.max(0, -sim.vipPos.z);
             if (progressMeters >= TOTAL_ALLEY_LENGTH_M - 0.2) {
               sim.extractionSequenceActive = true;
               sim.extractionTimer = 0;
-              sim.alertBanner = 'VIP BOARDING EXTRACTION SUV — DOORS LOCKING!';
+
+              // Disarm any remaining threats so no stray lasers interrupt the cinematic extraction moment
+              sim.pendingSpawns.length = 0;
+              for (let i = 0; i < activeThreats.length; i++) {
+                activeThreats[i].active = false;
+                activeThreats[i].laserLine.visible = false;
+              }
+
+              const prelimAcc = calculateAccuracyPercent(sim.shotsFired, sim.shotsHit);
+              const { rank: prelimRank } = calculateMissionRank({
+                outcome: 'victory',
+                completionTimeSec: sim.missionTimeSec,
+                accuracyPercent: prelimAcc,
+                threatsNeutralized: sim.threatsNeutralized,
+                bodyBlocks: sim.bodyBlocks,
+                civilianPenalties: sim.civilianPenalties,
+              });
+              sim.extractionDialogue = getVipExtractionQuote(prelimRank, sim.bodyBlocks);
+              sim.alertBanner = 'EXTRACTION POINT REACHED · VIP SECURED';
               sim.alertTimer = 4.0;
               soundEngine.playExtractionVictorySting();
+              emitHudNow();
             }
 
             // 3. Trigger Escalating Encounter Waves based on VIP Progress
@@ -1130,23 +1162,33 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
               }
             }
           } else {
-            // SUV Extraction Sequence: VIP boards, rear door slams shut, SUV pulls away
+            // ~2.5-Second Cinematic Extraction Beat:
+            // Phase 1 (0.0s -> 1.85s): VIP stands safely beside the open armored SUV door, turns to look at the player in the rain, and delivers her thank-you quote
+            // Phase 2 (1.85s -> 2.55s): VIP boards the armored SUV, rear door latches shut, and SUV pulls away into the rain
             sim.extractionTimer += dt;
-            if (sim.extractionTimer < 0.35) {
-              vipRig.group.position.lerp(_v1.set(0.7, 0.3, -262.2), dt * 8);
-              vipRig.group.scale.setScalar(Math.max(0.1, 1 - sim.extractionTimer * 2.4));
+            if (sim.extractionTimer < 1.85) {
+              vipRig.group.position.lerp(_v1.set(0.52, 0, -260.45), Math.min(1, dt * 6));
+              // Rotate VIP smoothly to face the player camera (+Z direction; clonedFemale has PI offset so group rotation ~ PI - 0.28 faces camera)
+              vipRig.group.rotation.y = dampAngleRad(vipRig.group.rotation.y, Math.PI - 0.28, 7, dt);
+              vipRig.updateAnimation(dt, 'idle', sim.vipWalkDistance, 0);
             } else {
-              vipRig.group.visible = false;
-              suvRig.rearDoorPivot.rotation.y = THREE.MathUtils.damp(
-                suvRig.rearDoorPivot.rotation.y,
-                0,
-                16,
-                dt
-              );
-              suvRig.group.position.z -= (sim.extractionTimer - 0.35) * 14.5 * dt;
+              const boardElapsed = sim.extractionTimer - 1.85;
+              if (boardElapsed < 0.35) {
+                vipRig.group.position.lerp(_v1.set(0.7, 0.3, -262.2), dt * 8);
+                vipRig.group.scale.setScalar(Math.max(0.1, 1 - boardElapsed * 2.4));
+              } else {
+                vipRig.group.visible = false;
+                suvRig.rearDoorPivot.rotation.y = THREE.MathUtils.damp(
+                  suvRig.rearDoorPivot.rotation.y,
+                  0,
+                  16,
+                  dt
+                );
+                suvRig.group.position.z -= (boardElapsed - 0.35) * 14.5 * dt;
+              }
             }
 
-            if (sim.extractionTimer >= 1.3) {
+            if (sim.extractionTimer >= 2.55) {
               vipRig.group.scale.setScalar(1);
               triggerMissionEnd('victory', '', '');
               missionEndedThisTick = true;
@@ -1367,12 +1409,24 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
           );
         }
 
-        // Snappy camera rotation response (touch aiming sets yaw/pitch directly; mouse & aim-assist use responsive lambda=42)
-        sim.yaw = dampAngleRad(sim.yaw, sim.targetYaw, 42, dt);
-        sim.pitch = THREE.MathUtils.damp(sim.pitch, sim.targetPitch, 42, dt);
+        if (sim.extractionSequenceActive) {
+          // Smoothly focus camera toward the VIP standing safely beside the open armored SUV door
+          sim.playerPos.lerp(_v1.set(-0.35, 0, -257.6), Math.min(1, dt * 4.5));
+          const focusDx = vipRig.group.position.x - sim.playerPos.x;
+          const focusDz = vipRig.group.position.z - sim.playerPos.z;
+          const desiredYaw = Math.atan2(-focusDx, -focusDz);
+          sim.targetYaw = dampAngleRad(sim.targetYaw, desiredYaw, 6.5, dt);
+          sim.targetPitch = THREE.MathUtils.damp(sim.targetPitch, -0.05, 6.5, dt);
+          sim.yaw = dampAngleRad(sim.yaw, sim.targetYaw, 10, dt);
+          sim.pitch = THREE.MathUtils.damp(sim.pitch, sim.targetPitch, 10, dt);
+        } else {
+          // Snappy camera rotation response (touch aiming sets yaw/pitch directly; mouse & aim-assist use responsive lambda=42)
+          sim.yaw = dampAngleRad(sim.yaw, sim.targetYaw, 42, dt);
+          sim.pitch = THREE.MathUtils.damp(sim.pitch, sim.targetPitch, 42, dt);
+        }
 
-        const bobY = Math.sin(sim.playerBobDist * 3.8) * 0.032;
-        const bobX = Math.cos(sim.playerBobDist * 1.9) * 0.018;
+        const bobY = sim.extractionSequenceActive ? 0 : Math.sin(sim.playerBobDist * 3.8) * 0.032;
+        const bobX = sim.extractionSequenceActive ? 0 : Math.cos(sim.playerBobDist * 1.9) * 0.018;
         const shakeSq = sim.cameraTrauma * sim.cameraTrauma;
         const shakeYaw = (Math.random() - 0.5) * shakeSq * 0.06;
         const shakePitch = (Math.random() - 0.5) * shakeSq * 0.06;
@@ -1381,8 +1435,11 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         _euler.set(sim.pitch + shakePitch, sim.yaw + shakeYaw, 0, 'YXZ');
         camera.quaternion.setFromEuler(_euler);
 
-        // Tactical Reload Animation (1.2s) & Recoil on Pistol View-Model
-        if (sim.isReloading) {
+        // Tactical Reload Animation (1.2s) & Recoil on Pistol View-Model (holsters smoothly during extraction cinematic)
+        if (sim.extractionSequenceActive) {
+          pistolRig.group.position.y = THREE.MathUtils.damp(pistolRig.group.position.y, -0.55, 8, dt);
+          pistolRig.group.rotation.x = THREE.MathUtils.damp(pistolRig.group.rotation.x, -0.45, 8, dt);
+        } else if (sim.isReloading) {
           const reloadPhase = 1 - sim.reloadTimer / RELOAD_DURATION_SEC;
           const tilt = Math.sin(reloadPhase * Math.PI);
           pistolRig.group.position.set(0.24 - tilt * 0.05, -0.22 - tilt * 0.08, -0.44);

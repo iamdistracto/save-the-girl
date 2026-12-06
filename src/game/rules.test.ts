@@ -13,6 +13,7 @@ import {
   findNearestCoverNode,
   getCoverBoxHalfExtents,
   getVipCoverHoldTarget,
+  getVipExtractionQuote,
   resolveCoverObstacleCollision,
   ENCOUNTER_WAVES,
   computeAimAssistAdjustment,
@@ -149,4 +150,14 @@ test('computeAimAssistAdjustment applies crosshair friction and magnetic pull ne
   // Smooth damping moves current angle toward target without overshooting
   const damped = dampAngleRad(0, -0.2, 24, 0.016);
   assert.ok(damped < 0 && damped > -0.2);
+});
+
+test('getVipExtractionQuote tailors thank-you dialogue to rank and zero-body-block perfection', () => {
+  const flawlessQuote = getVipExtractionQuote('S', 0);
+  const bodyBlockSQuote = getVipExtractionQuote('S', 2);
+  const standardQuote = getVipExtractionQuote('B', 1);
+
+  assert.ok(flawlessQuote.includes('thank you'));
+  assert.notEqual(flawlessQuote, bodyBlockSQuote);
+  assert.equal(standardQuote, 'We made it... I owe you my life. Thank you.');
 });

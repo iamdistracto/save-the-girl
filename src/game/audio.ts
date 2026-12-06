@@ -373,36 +373,56 @@ class ProceduralAudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // 1. Heavy armored SUV door slam at t=0
-    const slamOsc = ctx.createOscillator();
-    slamOsc.type = 'triangle';
-    slamOsc.frequency.setValueAtTime(115, now);
-    slamOsc.frequency.exponentialRampToValueAtTime(28, now + 0.22);
-
-    const slamGain = ctx.createGain();
-    slamGain.gain.setValueAtTime(0.5, now);
-    slamGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-    slamOsc.connect(slamGain);
-    slamGain.connect(ctx.destination);
-    slamOsc.start(now);
-    slamOsc.stop(now + 0.26);
-
-    // 2. Warm tactical resolution chord
-    const notes = [220, 277.18, 329.63, 440];
-    notes.forEach((freq, idx) => {
+    // 1. Warm extraction-complete synth pad chord + crystalline chime arpeggio (A major 9th noir resolution)
+    const padNotes = [220, 277.18, 329.63, 415.3, 493.88];
+    padNotes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now + 0.25 + idx * 0.07);
+      osc.type = idx < 3 ? 'triangle' : 'sine';
+      const startT = now + idx * 0.085;
+      osc.frequency.setValueAtTime(freq, startT);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1600, startT);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.14, now + 0.25 + idx * 0.07);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.6);
+      gain.gain.setValueAtTime(0.001, startT);
+      gain.gain.linearRampToValueAtTime(idx < 3 ? 0.13 : 0.09, startT + 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 2.45);
 
-      osc.connect(gain);
+      osc.connect(filter);
+      filter.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + 0.25 + idx * 0.07);
-      osc.stop(now + 1.65);
+
+      if (this.reverbBuffer) {
+        const conv = ctx.createConvolver();
+        conv.buffer = this.reverbBuffer;
+        const wet = ctx.createGain();
+        wet.gain.setValueAtTime(0.07, startT);
+        wet.gain.exponentialRampToValueAtTime(0.001, now + 2.55);
+        filter.connect(conv);
+        conv.connect(wet);
+        wet.connect(ctx.destination);
+      }
+
+      osc.start(startT);
+      osc.stop(now + 2.5);
     });
+
+    // 2. Heavy armored SUV door latch/slam at t = 1.85s as the VIP steps inside
+    const slamTime = now + 1.85;
+    const slamOsc = ctx.createOscillator();
+    slamOsc.type = 'triangle';
+    slamOsc.frequency.setValueAtTime(115, slamTime);
+    slamOsc.frequency.exponentialRampToValueAtTime(28, slamTime + 0.22);
+
+    const slamGain = ctx.createGain();
+    slamGain.gain.setValueAtTime(0.45, slamTime);
+    slamGain.gain.exponentialRampToValueAtTime(0.001, slamTime + 0.25);
+    slamOsc.connect(slamGain);
+    slamGain.connect(ctx.destination);
+    slamOsc.start(slamTime);
+    slamOsc.stop(slamTime + 0.26);
   }
 }
 

@@ -19,7 +19,7 @@ jobs:
   build-and-deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment_try_1.outputs.page_url || steps.deployment_try_2.outputs.page_url || steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,7 +31,11 @@ jobs:
           node-version: 22
 
       - name: Install dependencies and build Vite app
-        run: npm install && npm run build
+        run: |
+          npm install
+          npm run build
+          rm -rf dist/assets/aistudio
+          chmod -R u+rwX,go+rX dist
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -41,6 +45,26 @@ jobs:
         with:
           path: './dist'
 
-      - name: Deploy to GitHub Pages
+      - name: Deploy to GitHub Pages (Attempt 1)
+        id: deployment_try_1
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait before retry 2
+        if: steps.deployment_try_1.outcome == 'failure'
+        run: sleep 5
+
+      - name: Deploy to GitHub Pages (Attempt 2)
+        id: deployment_try_2
+        if: steps.deployment_try_1.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait before retry 3
+        if: steps.deployment_try_2.outcome == 'failure'
+        run: sleep 10
+
+      - name: Deploy to GitHub Pages (Attempt 3)
         id: deployment
+        if: steps.deployment_try_2.outcome == 'failure'
         uses: actions/deploy-pages@v4

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   GamePhase,
+  LASER_LOCK_DURATION_SEC,
   MissionStatsSnapshot,
   formatMissionTimer,
   getZoneForProgress,
@@ -76,6 +77,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
   };
 
   const handleStickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     if (stickPointerIdRef.current !== null && stickPointerIdRef.current !== e.pointerId) {
       return;
     }
@@ -92,12 +94,14 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
   };
 
   const handleStickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     if (stickPointerIdRef.current !== e.pointerId || !stickOriginRef.current) return;
     e.stopPropagation();
     updateStickFromCoords(e.clientX, e.clientY);
   };
 
   const handleStickPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     if (stickPointerIdRef.current !== e.pointerId) return;
     e.stopPropagation();
     try {
@@ -111,10 +115,50 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
     actionsRef.current?.setVirtualMove(0, 0);
   };
 
+  // Dedicated native multi-touch handlers for Left Thumbstick (tracks exclusively by touch.identifier)
+  const handleStickTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (stickPointerIdRef.current !== null) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    stickPointerIdRef.current = touch.identifier;
+    stickOriginRef.current = {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
+    updateStickFromCoords(touch.clientX, touch.clientY);
+  };
+
+  const handleStickTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (stickPointerIdRef.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === stickPointerIdRef.current) {
+        updateStickFromCoords(t.clientX, t.clientY);
+        break;
+      }
+    }
+  };
+
+  const handleStickTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (stickPointerIdRef.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === stickPointerIdRef.current) {
+        stickPointerIdRef.current = null;
+        stickOriginRef.current = null;
+        setStickOffset({ x: 0, y: 0 });
+        actionsRef.current?.setVirtualMove(0, 0);
+        break;
+      }
+    }
+  };
+
   const handleLookPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Ignore if this specific pointer is already controlling the left joystick
+    if (e.pointerType === 'touch') return;
     if (e.pointerId === stickPointerIdRef.current) return;
-    // Allow adopting a new look finger if none is active
     if (lookPointerIdRef.current !== null && lookPointerIdRef.current !== e.pointerId) {
       return;
     }
@@ -127,6 +171,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
   };
 
   const handleLookPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     if (lookPointerIdRef.current !== e.pointerId || !lookTouchRef.current) return;
     e.stopPropagation();
     const dx = e.clientX - lookTouchRef.current.x;
@@ -136,6 +181,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
   };
 
   const handleLookPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     if (lookPointerIdRef.current !== e.pointerId) return;
     e.stopPropagation();
     try {
@@ -145,6 +191,47 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
     } catch {}
     lookPointerIdRef.current = null;
     lookTouchRef.current = null;
+  };
+
+  // Dedicated native touchmove aiming handlers (tracks right-side finger by touch.identifier, 100% isolated from left joystick)
+  const handleLookTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (lookPointerIdRef.current !== null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier !== stickPointerIdRef.current) {
+        lookPointerIdRef.current = t.identifier;
+        lookTouchRef.current = { x: t.clientX, y: t.clientY };
+        break;
+      }
+    }
+  };
+
+  const handleLookTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (lookPointerIdRef.current === null || !lookTouchRef.current) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === lookPointerIdRef.current) {
+        const dx = t.clientX - lookTouchRef.current.x;
+        const dy = t.clientY - lookTouchRef.current.y;
+        lookTouchRef.current = { x: t.clientX, y: t.clientY };
+        actionsRef.current?.addLookDelta(dx, dy);
+        break;
+      }
+    }
+  };
+
+  const handleLookTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (lookPointerIdRef.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === lookPointerIdRef.current) {
+        lookPointerIdRef.current = null;
+        lookTouchRef.current = null;
+        break;
+      }
+    }
   };
 
   // 1. TITLE SCREEN OVERLAY (Asymmetric Left-Third Negative-Space Composition over Live 3D Alley)
@@ -734,7 +821,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
         {hud.activeLaserCount > 0 && !hud.isBodyBlockingLaser && (
           <div className="bg-red-600/95 text-white font-mono-tabular font-bold text-xs tracking-wider px-4 py-1.5 rounded shadow-lg whitespace-nowrap">
             WARNING: {hud.activeLaserCount} RED LASER{hud.activeLaserCount > 1 ? 'S' : ''} LOCKED ON
-            VIP ({Math.max(0, 1.6 * (1 - hud.maxLaserUrgency)).toFixed(1)}S TO IMPACT)
+            VIP ({Math.max(0, LASER_LOCK_DURATION_SEC * (1 - hud.maxLaserUrgency)).toFixed(1)}S TO IMPACT)
           </div>
         )}
 
@@ -815,9 +902,13 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
       {/* MOBILE / TOUCH CONTROLS LAYER (Left Virtual Thumbstick, Right Aim Drag Area, Sleek Circular Icon Buttons) */}
       {showTouchControls && (
         <div className="fixed inset-0 pointer-events-none z-20 touch-none">
-          {/* Right-side Touch Drag Area for Camera Aiming (isolated pointerId, touch-none prevents multi-touch cancellation) */}
+          {/* Right-side Touch Drag Area for Camera Aiming (isolated touch.identifier, touch-none prevents multi-touch cancellation) */}
           <div
             data-testid="touch-look-pad"
+            onTouchStart={handleLookTouchStart}
+            onTouchMove={handleLookTouchMove}
+            onTouchEnd={handleLookTouchEnd}
+            onTouchCancel={handleLookTouchEnd}
             onPointerDown={handleLookPointerDown}
             onPointerMove={handleLookPointerMove}
             onPointerUp={handleLookPointerUp}
@@ -825,9 +916,13 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             className="fixed left-[34%] right-0 top-14 bottom-0 z-10 pointer-events-auto touch-none"
           />
 
-          {/* Left Virtual Thumbstick for WASD Movement (isolated pointerId) */}
+          {/* Left Virtual Thumbstick for WASD Movement (isolated touch.identifier) */}
           <div
             data-testid="touch-move-stick"
+            onTouchStart={handleStickTouchStart}
+            onTouchMove={handleStickTouchMove}
+            onTouchEnd={handleStickTouchEnd}
+            onTouchCancel={handleStickTouchEnd}
             onPointerDown={handleStickPointerDown}
             onPointerMove={handleStickPointerMove}
             onPointerUp={handleStickPointerUp}

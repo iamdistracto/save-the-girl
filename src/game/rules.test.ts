@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALLEY_COVER_NODES,
+  LASER_LOCK_DURATION_SEC,
   TOTAL_ALLEY_LENGTH_M,
   getZoneForProgress,
   getDistanceRemaining,
@@ -113,12 +114,14 @@ test('getVipCoverHoldTarget positions VIP ~1.2m behind the cover box back edge a
   assert.ok(outsideX || outsideZ);
 });
 
-test('encounter waves cover all 3 zones and conclude with a 3-threat final ambush before 260m', () => {
+test('encounter waves cover all 3 zones, use a 2.2s laser lock window, and conclude with a 3-threat final ambush before 260m', () => {
+  assert.equal(LASER_LOCK_DURATION_SEC, 2.2);
   assert.ok(ENCOUNTER_WAVES.length >= 8);
   const finalWave = ENCOUNTER_WAVES[ENCOUNTER_WAVES.length - 1];
   assert.equal(finalWave.zone, 3);
   assert.equal(finalWave.threats.length, 3);
   assert.ok(finalWave.triggerMeters < TOTAL_ALLEY_LENGTH_M);
+  assert.ok(finalWave.threats[1].delaySec - finalWave.threats[0].delaySec >= 1.2);
 });
 
 test('computeAimAssistAdjustment applies crosshair friction and magnetic pull near enemy chest or head', () => {

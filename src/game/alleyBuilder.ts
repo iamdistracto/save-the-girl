@@ -326,8 +326,8 @@ export function buildRainyNeonAlley(
     });
   });
 
-  // 7. Falling Rain Particle Streaks (Zero-GC pooled LineSegments following camera Z)
-  const rainCount = 420;
+  // 7. Falling Rain Particle Streaks (Zero-GC pooled LineSegments following camera Z, capped for mobile FPS)
+  const rainCount = 150;
   const rainPositions = new Float32Array(rainCount * 6);
   for (let i = 0; i < rainCount; i++) {
     const rx = (Math.random() - 0.5) * 12;
@@ -354,7 +354,7 @@ export function buildRainyNeonAlley(
   scene.add(rainSegments);
 
   // 8. Zone 1 & 2 Steam Vents (Zero-GC InstancedMesh puffs)
-  const steamCount = 36;
+  const steamCount = 24;
   const steamGeo = new THREE.DodecahedronGeometry(0.45, 0);
   const steamMat = new THREE.MeshBasicMaterial({
     color: 0xcbd5e1,

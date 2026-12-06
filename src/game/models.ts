@@ -236,12 +236,12 @@ function attachGltfToVipRig(rig: VipActorRig): void {
   try {
     const clonedFemale = SkeletonUtils.clone(modelCache.femaleScene);
 
-    // 1. Apply T_Superhero_Female_Light_BaseColor.png (with SRGBColorSpace and flipY = false) and warm ivory/cream coat styling to base character meshes FIRST
+    // 1. Apply T_Superhero_Female_Light_BaseColor.png (with SRGBColorSpace and flipY = false) and clean white/ivory bodysuit styling to base character meshes FIRST
     clonedFemale.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
         mesh.frustumCulled = false;
 
         const oldMat = (
@@ -273,13 +273,13 @@ function attachGltfToVipRig(rig: VipActorRig): void {
           });
         } else {
           // Preserve T_Superhero_Female_Light_BaseColor.png for her face, lips, neck, and hands
-          // without washing out detail, while styling her outfit into a warm ivory/cream coat
+          // while styling her outfit as a sleek, clean white/ivory bodysuit with zero clipping geometry
           const vipMat = new THREE.MeshStandardMaterial({
             color: 0xffffff,
             map: baseMap,
             normalMap: normMap,
             roughnessMap: roughMap,
-            roughness: 0.42,
+            roughness: 0.4,
             metalness: 0.06,
             emissive: 0x1a150e,
             emissiveIntensity: 0.14,
@@ -297,38 +297,37 @@ function attachGltfToVipRig(rig: VipActorRig): void {
                 '#include <map_fragment>',
                 `#include <map_fragment>
                 float armSpan = abs(vBindPos.x);
-                // Keep head/face/neck (y > 1.41), front V-neck collar opening, and hands past the wrist (armSpan > 0.72) in crisp natural skin texture
-                bool isFaceOrNeck = (vBindPos.y > 1.41) || (vBindPos.y > 1.29 && armSpan < 0.07 && vBindPos.z > 0.025);
+                // Keep head/face/neck (y > 1.41) and hands past the wrist (armSpan > 0.72) in crisp natural skin texture
+                bool isFaceOrNeck = (vBindPos.y > 1.41);
                 bool isHands = armSpan > 0.72;
-                bool isCoat = !isFaceOrNeck && !isHands && (vBindPos.y >= 0.50 && vBindPos.y <= 1.41);
-                bool isBoots = !isHands && (vBindPos.y < 0.50);
+                bool isBodysuit = !isFaceOrNeck && !isHands && (vBindPos.y >= 0.42 && vBindPos.y <= 1.41);
+                bool isBoots = !isHands && (vBindPos.y < 0.42);
 
                 if (isFaceOrNeck || isHands) {
                   // Crisp, unwashed T_Superhero_Female_Light_BaseColor.png facial & skin detail
                   diffuseColor.rgb = clamp(diffuseColor.rgb * 1.02, 0.0, 1.0);
-                } else if (isCoat) {
-                  // Clean, uninterrupted warm ivory/cream coat from collar to knees with tailored vertical seam shading
-                  vec3 ivoryCream = vec3(0.95, 0.90, 0.79);
-                  float pleatShade = 0.93 + 0.07 * cos(vBindPos.x * 26.0);
-                  float centerSeam = smoothstep(0.007, 0.022, abs(vBindPos.x));
-                  float lapelLine = smoothstep(0.006, 0.018, abs(abs(vBindPos.x) - 0.085));
-                  diffuseColor.rgb = ivoryCream * pleatShade * mix(0.82, 1.0, centerSeam) * mix(0.88, 1.0, lapelLine);
+                } else if (isBodysuit) {
+                  // Clean white/ivory bodysuit with subtle tailored contour shading
+                  vec3 ivorySuit = vec3(0.96, 0.93, 0.86);
+                  float contourShade = 0.94 + 0.06 * cos(vBindPos.x * 22.0);
+                  float centerSeam = smoothstep(0.005, 0.018, abs(vBindPos.x));
+                  diffuseColor.rgb = ivorySuit * contourShade * mix(0.86, 1.0, centerSeam);
                 } else if (isBoots) {
-                  // Dark tailored espresso/charcoal boots below coat hem
+                  // Dark tailored charcoal boots
                   float bootShade = 0.88 + 0.12 * cos(vBindPos.x * 20.0);
                   diffuseColor.rgb = vec3(0.11, 0.13, 0.18) * bootShade;
                 }`
               )
               .replace(
                 '#include <dithering_fragment>',
-                `// Subtle warm rim lighting so VIP coat & face stay readable in the rain
+                `// Subtle warm rim lighting so VIP bodysuit & face stay readable in the rain
                 vec3 viewDir = normalize(vViewPosition);
                 float rim = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.8);
                 gl_FragColor.rgb += rim * vec3(0.24, 0.21, 0.16);
                 #include <dithering_fragment>`
               );
           };
-          vipMat.customProgramCacheKey = () => 'vip-light-skin-ivory-coat-v6';
+          vipMat.customProgramCacheKey = () => 'vip-light-skin-ivory-bodysuit-v7';
           mesh.material = vipMat;
         }
       }
@@ -343,8 +342,8 @@ function attachGltfToVipRig(rig: VipActorRig): void {
       hairClone.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           const mesh = child as THREE.Mesh;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
           mesh.frustumCulled = false;
 
           const oldMat = (
@@ -371,90 +370,7 @@ function attachGltfToVipRig(rig: VipActorRig): void {
       headBone.attach(hairClone);
     }
 
-    // 3. Attach tailored 3D warm ivory/cream coat collar, lapels, & flared lower coat skirt to her skeleton bones
-    const coatAccessoryMat = new THREE.MeshStandardMaterial({
-      color: 0xf4ecdc,
-      roughness: 0.42,
-      metalness: 0.06,
-      emissive: 0x1a150e,
-      emissiveIntensity: 0.14,
-      side: THREE.DoubleSide,
-    });
-
-    const upperSpineBone =
-      clonedFemale.getObjectByName('spine_03') || clonedFemale.getObjectByName('spine_02');
-    if (upperSpineBone) {
-      const collarGroup = new THREE.Group();
-      const backCollar = new THREE.Mesh(
-        new THREE.CylinderGeometry(
-          0.115,
-          0.135,
-          0.085,
-          14,
-          1,
-          true,
-          Math.PI * 0.22,
-          Math.PI * 1.56
-        ),
-        coatAccessoryMat
-      );
-      backCollar.position.set(0, 0.135, -0.01);
-      collarGroup.add(backCollar);
-
-      const lapelGeo = new THREE.BoxGeometry(0.065, 0.22, 0.025);
-      const leftLapel = new THREE.Mesh(lapelGeo, coatAccessoryMat);
-      leftLapel.position.set(0.068, 0.03, 0.105);
-      leftLapel.rotation.set(-0.12, 0.25, -0.18);
-      collarGroup.add(leftLapel);
-
-      const rightLapel = new THREE.Mesh(lapelGeo, coatAccessoryMat);
-      rightLapel.position.set(-0.068, 0.03, 0.105);
-      rightLapel.rotation.set(-0.12, -0.25, 0.18);
-      collarGroup.add(rightLapel);
-
-      upperSpineBone.add(collarGroup);
-    }
-
-    // Attach a tailored 3D open trench-coat skirt flare & espresso waist belt to spine_01 in rest pose
-    const lowerSpineBone =
-      clonedFemale.getObjectByName('spine_01') || clonedFemale.getObjectByName('pelvis');
-    if (lowerSpineBone) {
-      const coatSkirtGroup = new THREE.Group();
-      // Open-front flared trench-coat tail from waist (y = 0.98m) down to knees (y = 0.52m) in rest-pose world space
-      const skirtMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(
-          0.172,
-          0.242,
-          0.46,
-          18,
-          1,
-          true,
-          Math.PI * 0.14,
-          Math.PI * 1.72
-        ),
-        coatAccessoryMat
-      );
-      skirtMesh.position.set(0, 0.76, -0.015);
-      coatSkirtGroup.add(skirtMesh);
-
-      const beltMat = new THREE.MeshStandardMaterial({
-        color: 0x24160e,
-        roughness: 0.45,
-        metalness: 0.25,
-      });
-      const beltRing = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.176, 0.18, 0.048, 18),
-        beltMat
-      );
-      beltRing.position.set(0, 0.98, -0.015);
-      coatSkirtGroup.add(beltRing);
-
-      clonedFemale.add(coatSkirtGroup);
-      clonedFemale.updateMatrixWorld(true);
-      lowerSpineBone.attach(coatSkirtGroup);
-    }
-
-    // 4. Measure bounding box to ground cleanly on the alley floor (y = 0) and scale to ~1.74m
+    // 3. Measure bounding box to ground cleanly on the alley floor (y = 0) and scale to ~1.74m
     const box = new THREE.Box3().setFromObject(clonedFemale);
     const size = box.getSize(new THREE.Vector3());
     const targetHeight = 1.74;

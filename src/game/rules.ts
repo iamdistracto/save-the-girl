@@ -53,9 +53,9 @@ export interface MissionStatsSnapshot {
 export const TOTAL_ALLEY_LENGTH_M = 260;
 export const MAGAZINE_SIZE = 12;
 export const RELOAD_DURATION_SEC = 1.2;
-export const LASER_LOCK_DURATION_SEC = 1.6;
+export const LASER_LOCK_DURATION_SEC = 2.2;
 export const FOCUS_MAX_DURATION_SEC = 2.5;
-export const FOCUS_RECHARGE_RATE = 0.35; // per second (recharges full bar in ~7s)
+export const FOCUS_RECHARGE_RATE = 0.38; // per second
 export const FOCUS_TIME_SCALE = 0.5;
 export const MAX_VEST_ARMOR = 3;
 
@@ -339,14 +339,14 @@ export const ALLEY_COVER_NODES: CoverNode[] = [
 
 export function findNearestCoverNode(progressMeters: number): CoverNode {
   let best = ALLEY_COVER_NODES[0];
-  let bestDist = Math.abs(progressMeters - best.zProgress);
-  for (let i = 1; i < ALLEY_COVER_NODES.length; i++) {
+  let bestScore = Infinity;
+  for (let i = 0; i < ALLEY_COVER_NODES.length; i++) {
     const node = ALLEY_COVER_NODES[i];
-    // Prefer cover slightly ahead or right alongside the VIP
+    // Prefer a cover node slightly ahead of or right beside the VIP so she approaches its protected back (+Z) edge cleanly
     const delta = node.zProgress - progressMeters;
-    const weightedDist = delta >= -4 ? Math.abs(delta) : Math.abs(delta) * 1.4;
-    if (weightedDist < bestDist) {
-      bestDist = weightedDist;
+    const weightedDist = delta >= -1.5 ? Math.abs(delta) : Math.abs(delta) * 2.2;
+    if (weightedDist < bestScore) {
+      bestScore = weightedDist;
       best = node;
     }
   }
@@ -370,8 +370,8 @@ export function getCoverBoxHalfExtents(node: CoverNode): { halfX: number; halfZ:
 }
 
 /**
- * Computes the VIP's target HOLD position ~1.2 meters behind the cover box's back edge
- * (+Z direction, away from the enemy line of fire down -Z) so she crouches cleanly behind cover.
+ * Computes the VIP's target HOLD position behind the cover box's back edge
+ * (+Z direction, away from the enemy line of fire down -Z) so she stops cleanly behind cover without clipping.
  */
 export function getVipCoverHoldTarget(
   node: CoverNode,
@@ -391,7 +391,7 @@ export function getVipCoverHoldTarget(
 export function resolveCoverObstacleCollision(
   x: number,
   z: number,
-  actorRadius = 0.48,
+  actorRadius = 0.56,
   nodes: CoverNode[] = ALLEY_COVER_NODES
 ): { x: number; z: number; collided: boolean } {
   let outX = x;
@@ -431,7 +431,7 @@ export function resolveCoverObstacleCollision(
 }
 
 /**
- * Escalating encounter waves across the 260m alley.
+ * Escalating encounter waves across the 260m alley with balanced, fair staggered spawn pacing.
  */
 export const ENCOUNTER_WAVES: EncounterWave[] = [
   // ZONE 1: 0m - 80m (Backstage exit)
@@ -447,7 +447,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Fire Escape Sniper',
         spawnPos: { x: -4.2, y: 4.8, z: -34 },
         patrolOffset: { x: 0.6, y: 0, z: 0 },
-        delaySec: 0.2,
+        delaySec: 0.25,
       },
     ],
   },
@@ -463,7 +463,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Backstage Doorway Gunman',
         spawnPos: { x: 4.3, y: 0, z: -56 },
         patrolOffset: { x: -1.1, y: 0, z: 0.5 },
-        delaySec: 0.1,
+        delaySec: 0.2,
       },
       {
         id: 't-2b',
@@ -471,7 +471,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Vent Shaft Marksman',
         spawnPos: { x: 4.1, y: 5.5, z: -64 },
         patrolOffset: { x: -0.5, y: 0, z: 0 },
-        delaySec: 1.4,
+        delaySec: 2.1,
       },
     ],
   },
@@ -487,7 +487,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Rooftop Sniper',
         spawnPos: { x: -4.3, y: 6.2, z: -84 },
         patrolOffset: { x: 0.7, y: 0, z: 0 },
-        delaySec: 0.1,
+        delaySec: 0.2,
       },
       {
         id: 't-3b',
@@ -495,7 +495,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Loading Bay Ambusher',
         spawnPos: { x: -4.2, y: 0, z: -78 },
         patrolOffset: { x: 1.3, y: 0, z: -0.4 },
-        delaySec: 0.9,
+        delaySec: 1.9,
       },
     ],
   },
@@ -513,7 +513,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Overhead Walkway Sniper',
         spawnPos: { x: 0.2, y: 5.4, z: -110 },
         patrolOffset: { x: 1.8, y: 0, z: 0 },
-        delaySec: 0.2,
+        delaySec: 0.25,
       },
       {
         id: 't-4b',
@@ -521,7 +521,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Parked Sedan Gunman',
         spawnPos: { x: -2.3, y: 0, z: -106 },
         patrolOffset: { x: 1.4, y: 0, z: 0 },
-        delaySec: 1.1,
+        delaySec: 2.0,
       },
     ],
   },
@@ -537,7 +537,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Neon Arcade Doorway Gunman',
         spawnPos: { x: -4.4, y: 0, z: -134 },
         patrolOffset: { x: 1.4, y: 0, z: 0.4 },
-        delaySec: 0.1,
+        delaySec: 0.2,
       },
       {
         id: 't-5b',
@@ -545,7 +545,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Alley Exit Enforcer',
         spawnPos: { x: 4.4, y: 0, z: -138 },
         patrolOffset: { x: -1.3, y: 0, z: -0.3 },
-        delaySec: 0.8,
+        delaySec: 1.8,
       },
     ],
   },
@@ -561,7 +561,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Neon Sign Balcony Sniper',
         spawnPos: { x: 4.2, y: 6.4, z: -164 },
         patrolOffset: { x: -0.6, y: 0, z: 0 },
-        delaySec: 0.1,
+        delaySec: 0.2,
       },
       {
         id: 't-6b',
@@ -569,7 +569,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Cruiser Cover Hitman',
         spawnPos: { x: 2.1, y: 0, z: -158 },
         patrolOffset: { x: -1.5, y: 0, z: 0 },
-        delaySec: 0.7,
+        delaySec: 1.7,
       },
       {
         id: 't-6c',
@@ -577,7 +577,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'West Roof Marksman',
         spawnPos: { x: -4.2, y: 5.8, z: -168 },
         patrolOffset: { x: 0.5, y: 0, z: 0 },
-        delaySec: 1.6,
+        delaySec: 3.3,
       },
     ],
   },
@@ -593,7 +593,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Catwalk Overwatch Sniper',
         spawnPos: { x: -1.4, y: 5.6, z: -190 },
         patrolOffset: { x: 2.2, y: 0, z: 0 },
-        delaySec: 0.1,
+        delaySec: 0.2,
       },
       {
         id: 't-7b',
@@ -601,7 +601,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Substation Doorway Gunman',
         spawnPos: { x: 4.3, y: 0, z: -186 },
         patrolOffset: { x: -1.4, y: 0, z: 0 },
-        delaySec: 0.9,
+        delaySec: 1.9,
       },
     ],
   },
@@ -619,7 +619,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Barricade Enforcer',
         spawnPos: { x: -1.9, y: 0, z: -210 },
         patrolOffset: { x: 1.5, y: 0, z: 0 },
-        delaySec: 0.1,
+        delaySec: 0.2,
       },
       {
         id: 't-8b',
@@ -627,7 +627,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'East Ledge Sniper',
         spawnPos: { x: 4.1, y: 6.0, z: -216 },
         patrolOffset: { x: -0.5, y: 0, z: 0 },
-        delaySec: 0.6,
+        delaySec: 1.7,
       },
       {
         id: 't-8c',
@@ -635,7 +635,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Breach Doorway Gunman',
         spawnPos: { x: -4.3, y: 0, z: -214 },
         patrolOffset: { x: 1.3, y: 0, z: 0 },
-        delaySec: 1.2,
+        delaySec: 3.3,
       },
     ],
   },
@@ -651,7 +651,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Hotel Overlook Sniper',
         spawnPos: { x: -4.2, y: 6.8, z: -238 },
         patrolOffset: { x: 0.6, y: 0, z: 0 },
-        delaySec: 0.1,
+        delaySec: 0.2,
       },
       {
         id: 't-9b',
@@ -659,7 +659,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Armored Truck Flanker',
         spawnPos: { x: 2.0, y: 0, z: -234 },
         patrolOffset: { x: -1.6, y: 0, z: 0 },
-        delaySec: 0.7,
+        delaySec: 1.8,
       },
     ],
   },
@@ -675,7 +675,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Extraction Overlook Sniper',
         spawnPos: { x: 0.0, y: 6.2, z: -254 },
         patrolOffset: { x: 1.6, y: 0, z: 0 },
-        delaySec: 0.1,
+        delaySec: 0.2,
       },
       {
         id: 't-10b',
@@ -683,7 +683,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Left Barricade Hitman',
         spawnPos: { x: -4.1, y: 0, z: -250 },
         patrolOffset: { x: 1.5, y: 0, z: 0 },
-        delaySec: 0.35,
+        delaySec: 1.5,
       },
       {
         id: 't-10c',
@@ -691,7 +691,7 @@ export const ENCOUNTER_WAVES: EncounterWave[] = [
         label: 'Right Barricade Gunman',
         spawnPos: { x: 3.4, y: 0, z: -251 },
         patrolOffset: { x: -1.4, y: 0, z: 0 },
-        delaySec: 0.6,
+        delaySec: 2.9,
       },
     ],
   },

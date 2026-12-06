@@ -25,6 +25,7 @@ import {
   computeAimAssistAdjustment,
   dampAngleRad,
   findNearestCoverNode,
+  getCoverBoxHalfExtents,
   getDistanceRemaining,
   getVipCoverHoldTarget,
   isLaserBodyBlocked,
@@ -141,10 +142,9 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.25));
     renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = false;
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -166,26 +166,14 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
     );
     scene.add(camera);
 
-    // Warm/Cool Lighting Contrast Rig
+    // Warm/Cool Lighting Contrast Rig (unshadowed for high-FPS mobile rendering)
     const hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x0f172a, 0.85);
     hemiLight.position.set(0, 25, 0);
     scene.add(hemiLight);
 
     const dirLight = new THREE.DirectionalLight(0xfde68a, 1.35);
     dirLight.position.set(8, 18, 12);
-    if (!isSoftwareGl) {
-      dirLight.castShadow = true;
-      dirLight.shadow.mapSize.width = 1024;
-      dirLight.shadow.mapSize.height = 1024;
-      dirLight.shadow.camera.near = 1;
-      dirLight.shadow.camera.far = 65;
-      dirLight.shadow.camera.left = -12;
-      dirLight.shadow.camera.right = 12;
-      dirLight.shadow.camera.top = 25;
-      dirLight.shadow.camera.bottom = -25;
-      dirLight.shadow.bias = -0.0005;
-      dirLight.shadow.normalBias = 0.02;
-    }
+    dirLight.castShadow = false;
     scene.add(dirLight);
     scene.add(dirLight.target);
 
@@ -803,13 +791,16 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       addLookDelta: (dx: number, dy: number) => {
         if (phaseRef.current !== 'playing') return;
         const assist = getActiveAimAssist(sim.targetYaw, sim.targetPitch);
-        const sensitivity = 0.0046 * assist.frictionMultiplier;
+        const sensitivity = 0.0052 * assist.frictionMultiplier;
         sim.targetYaw -= dx * sensitivity;
         sim.targetPitch = THREE.MathUtils.clamp(
           sim.targetPitch - dy * sensitivity,
           -1.1,
           1.15
         );
+        // Apply directly to yaw/pitch so touch aiming responds snappily without sluggish damping lag
+        sim.yaw = sim.targetYaw;
+        sim.pitch = sim.targetPitch;
         sim.lastAimInputTime = sim.missionTimeSec;
       },
       resetMission: () => {
@@ -1053,19 +1044,35 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
               sim.vipWalkDistance += Math.abs(stepZ);
               sim.vipCrouchAmount = THREE.MathUtils.damp(sim.vipCrouchAmount, 0, 8, simDt);
             } else {
-              // HOLD: Move to ~1.2m behind the nearest cover box's back edge (away from enemy line of fire)
+              // HOLD: Move cleanly to ~1.35m behind the nearest cover box's back edge (+Z side)
               const cov = sim.currentCoverNode;
-              const holdTarget = getVipCoverHoldTarget(cov, 1.2);
-              const dx = holdTarget.x - sim.vipPos.x;
-              const dz = holdTarget.z - sim.vipPos.z;
-              const distToCover = Math.hypot(dx, dz);
+              const { halfX, halfZ } = getCoverBoxHalfExtents(cov);
+              const holdTarget = getVipCoverHoldTarget(cov, 1.35);
 
-              if (distToCover > 0.08) {
-                const moveStep = Math.min(distToCover, VIP_COVER_SPRINT_SPEED_MPS * simDt);
-                sim.vipPos.x += (dx / distToCover) * moveStep;
-                sim.vipPos.z += (dz / distToCover) * moveStep;
+              // If VIP is currently alongside or past the back edge of the cover box, steer via the clear central lane first so she never clips the box corner
+              const backClearZ = cov.z + halfZ + 0.62;
+              let steerX = holdTarget.x;
+              let steerZ = holdTarget.z;
+              if (sim.vipPos.z < backClearZ && Math.abs(sim.vipPos.x - cov.x) < halfX + 0.62) {
+                const clearLaneX = cov.x >= 0 ? cov.x - (halfX + 0.72) : cov.x + (halfX + 0.72);
+                steerX = clearLaneX;
+                steerZ = holdTarget.z;
+              }
+
+              const dx = steerX - sim.vipPos.x;
+              const dz = steerZ - sim.vipPos.z;
+              const distToSteer = Math.hypot(dx, dz);
+              const finalDistToHold = Math.hypot(
+                holdTarget.x - sim.vipPos.x,
+                holdTarget.z - sim.vipPos.z
+              );
+
+              if (finalDistToHold > 0.08 && distToSteer > 0.01) {
+                const moveStep = Math.min(distToSteer, VIP_COVER_SPRINT_SPEED_MPS * simDt);
+                sim.vipPos.x += (dx / distToSteer) * moveStep;
+                sim.vipPos.z += (dz / distToSteer) * moveStep;
                 sim.vipWalkDistance += moveStep;
-                sim.vipInCover = distToCover < 0.55;
+                sim.vipInCover = finalDistToHold < 0.55;
               } else {
                 sim.vipPos.x = holdTarget.x;
                 sim.vipPos.z = holdTarget.z;
@@ -1079,8 +1086,8 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
               );
             }
 
-            // Enforce bounding-box + radius collision against all cover boxes so VIP never clips into any cover prop
-            const vipResolved = resolveCoverObstacleCollision(sim.vipPos.x, sim.vipPos.z, 0.48);
+            // Enforce generous bounding-box + 0.58m radius collision against all cover boxes so VIP never clips into any cover prop
+            const vipResolved = resolveCoverObstacleCollision(sim.vipPos.x, sim.vipPos.z, 0.58);
             sim.vipPos.x = THREE.MathUtils.clamp(vipResolved.x, -4.1, 4.1);
             sim.vipPos.z = THREE.MathUtils.clamp(vipResolved.z, -TOTAL_ALLEY_LENGTH_M, 2.0);
 
@@ -1360,9 +1367,9 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
           );
         }
 
-        // Smooth frame-rate-independent interpolation (damping/lerp) for fluid touch & mouse aiming
-        sim.yaw = dampAngleRad(sim.yaw, sim.targetYaw, 24, dt);
-        sim.pitch = THREE.MathUtils.damp(sim.pitch, sim.targetPitch, 24, dt);
+        // Snappy camera rotation response (touch aiming sets yaw/pitch directly; mouse & aim-assist use responsive lambda=42)
+        sim.yaw = dampAngleRad(sim.yaw, sim.targetYaw, 42, dt);
+        sim.pitch = THREE.MathUtils.damp(sim.pitch, sim.targetPitch, 42, dt);
 
         const bobY = Math.sin(sim.playerBobDist * 3.8) * 0.032;
         const bobX = Math.cos(sim.playerBobDist * 1.9) * 0.018;

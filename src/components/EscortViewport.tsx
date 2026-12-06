@@ -543,9 +543,10 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         sim.threatsNeutralized += 1;
         sim.hitstopTimer = 0.045;
         neutralizedThreat.active = false;
-        neutralizedThreat.koTimer = 0.42;
+        neutralizedThreat.koTimer = 1.05;
         neutralizedThreat.hitFlashTimer = 0.08;
         neutralizedThreat.laserLine.visible = false;
+        neutralizedThreat.setAnimState('death');
         soundEngine.playEnemyNeutralized();
         if (hitPoint) spawnSparks(hitPoint, 14);
         rebuildHitboxList();
@@ -824,6 +825,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         camera.lookAt(-0.45, 1.25, -4.5);
         pistolRig.group.visible = false;
 
+        vipRig.updateAnimation(dt, 'idle', 0, 0);
         updateEnvironmentVisuals(dt, camera.position.z);
         renderer.render(scene, camera);
       } else if (currentPhase === 'paused' || currentPhase === 'gameover') {
@@ -943,16 +945,15 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
               );
             }
 
-            // Update VIP procedural animation & escort ring tint
+            // Update VIP AnimationMixer (walk on MOVE, run_to_cover / crouch_hold on HOLD) & escort ring tint
             vipRig.group.position.copy(sim.vipPos);
-            vipRig.bodyPivot.position.y = -sim.vipCrouchAmount * 0.42;
-            vipRig.bodyPivot.rotation.x = sim.vipCrouchAmount * 0.28;
-
-            const stride = Math.sin(sim.vipWalkDistance * 4.2) * (1 - sim.vipCrouchAmount * 0.85);
-            vipRig.leftLeg.rotation.x = stride * 0.48;
-            vipRig.rightLeg.rotation.x = -stride * 0.48;
-            vipRig.leftArm.rotation.x = -stride * 0.35;
-            vipRig.rightArm.rotation.x = stride * 0.35;
+            const targetVipState =
+              sim.vipCommand === 'MOVE'
+                ? 'walk'
+                : sim.vipInCover
+                ? 'crouch_hold'
+                : 'run_to_cover';
+            vipRig.updateAnimation(simDt, targetVipState, sim.vipWalkDistance, sim.vipCrouchAmount);
 
             const ringMat = vipRig.escortRing.material as THREE.MeshBasicMaterial;
             ringMat.color.setHex(sim.vipCommand === 'MOVE' ? 0x06b6d4 : 0xf59e0b);
@@ -1036,15 +1037,10 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
             const t = activeThreats[i];
 
             if (!t.active) {
-              // KO Topple transition (0.42s) before removing mesh
+              // Play Death01 clip via AnimationMixer (or fallback topple) before removing mesh
               if (t.koTimer > 0) {
                 t.koTimer -= dt;
-                t.bodyGroup.rotation.x = THREE.MathUtils.lerp(
-                  t.bodyGroup.rotation.x,
-                  -Math.PI / 2,
-                  dt * 10
-                );
-                t.bodyGroup.position.y = Math.max(-0.4, t.bodyGroup.position.y - dt * 1.2);
+                t.updateAnimation(dt);
                 if (t.koTimer <= 0) {
                   scene.remove(t.group);
                   scene.remove(t.laserLine);
@@ -1053,6 +1049,8 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
               }
               continue;
             }
+
+            t.updateAnimation(simDt);
 
             // Distinct Archetype Movement Policies:
             t.patrolPhase += simDt * (t.archetype === 'car_flanker' ? 2.4 : 1.4);
@@ -1079,14 +1077,19 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
             if (t.cooldownTimer > 0) {
               t.cooldownTimer -= simDt;
               t.laserLine.visible = false;
+              if (t.cooldownTimer <= 0.6) {
+                t.setAnimState('aim');
+              }
               continue;
             }
+
+            t.setAnimState('aim');
 
             // Advance 1.6s Laser Lock-On onto the VIP
             const coverLockFactor = sim.vipInCover ? 0.68 : 1.0;
             t.lockTimer += simDt * coverLockFactor;
 
-            // Compute Muzzle World Position
+            // Compute Muzzle World Position anchored to chest/weapon height
             _v1.copy(t.muzzleOffset).applyAxisAngle(_v2.set(0, 1, 0), t.group.rotation.y);
             const muzzleWorld = {
               x: t.group.position.x + _v1.x,
@@ -1124,6 +1127,7 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
 
             // When 1.6s Laser Lock-On completes -> Threat Fires!
             if (t.lockTimer >= LASER_LOCK_DURATION_SEC && !sim.extractionSequenceActive) {
+              t.setAnimState('shoot');
               soundEngine.playPistolShot(true);
 
               if (t.isBodyBlocked) {

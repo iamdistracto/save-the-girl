@@ -60,6 +60,7 @@ export default function App() {
   const [hud, setHud] = useState<LiveHudState>(INITIAL_HUD_STATE);
   const [endSnapshot, setEndSnapshot] = useState<MissionStatsSnapshot | null>(null);
   const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return (
@@ -70,6 +71,20 @@ export default function App() {
   });
 
   const actionsRef = useRef<EscortViewportActions | null>(null);
+
+  // Sync fullscreen state when entering/exiting fullscreen
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
+  }, []);
 
   // Keep document.body.dataset.state strictly synced with phase
   useEffect(() => {
@@ -94,6 +109,41 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    try {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element;
+        webkitExitFullscreen?: () => Promise<void>;
+      };
+      const elem = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+
+      if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
+        if (elem.requestFullscreen) {
+          await elem.requestFullscreen();
+        } else if (elem.webkitRequestFullscreen) {
+          await elem.webkitRequestFullscreen();
+        }
+        // Attempt landscape lock on mobile browsers when entering fullscreen
+        const orientation = screen.orientation as ScreenOrientation & {
+          lock?: (mode: string) => Promise<void>;
+        };
+        if (orientation?.lock) {
+          orientation.lock('landscape').catch(() => {});
+        }
+      } else {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      }
+    } catch {
+      // Ignore fullscreen permissions rejection in embedded iframes
+    }
   }, []);
 
   const handleStartMission = useCallback(() => {
@@ -163,6 +213,7 @@ export default function App() {
         hud={hud}
         endSnapshot={endSnapshot}
         isMuted={isMuted}
+        isFullscreen={isFullscreen}
         showTouchControls={showTouchControls}
         onStartMission={handleStartMission}
         onResumeMission={handleResumeMission}
@@ -170,6 +221,7 @@ export default function App() {
         onRestartMission={handleRestartMission}
         onReturnToTitle={handleReturnToTitle}
         onToggleMute={handleToggleMute}
+        onToggleFullscreen={handleToggleFullscreen}
         onToggleTouchControls={handleToggleTouchControls}
         actionsRef={actionsRef}
       />

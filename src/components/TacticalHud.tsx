@@ -12,6 +12,7 @@ interface TacticalHudProps {
   hud: LiveHudState;
   endSnapshot: MissionStatsSnapshot | null;
   isMuted: boolean;
+  isFullscreen: boolean;
   showTouchControls: boolean;
   onStartMission: () => void;
   onResumeMission: () => void;
@@ -19,6 +20,7 @@ interface TacticalHudProps {
   onRestartMission: () => void;
   onReturnToTitle: () => void;
   onToggleMute: () => void;
+  onToggleFullscreen: () => void;
   onToggleTouchControls: () => void;
   actionsRef: React.MutableRefObject<EscortViewportActions | null>;
 }
@@ -28,6 +30,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
   hud,
   endSnapshot,
   isMuted,
+  isFullscreen,
   showTouchControls,
   onStartMission,
   onResumeMission,
@@ -35,6 +38,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
   onRestartMission,
   onReturnToTitle,
   onToggleMute,
+  onToggleFullscreen,
   onToggleTouchControls,
   actionsRef,
 }) => {
@@ -176,7 +180,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             into the laser beam yourself to take the hit on your Kevlar vest.
           </p>
 
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3.5">
             <button
               type="button"
               data-start="true"
@@ -187,6 +191,28 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
               className="px-7 py-3.5 bg-cyan-500 hover:bg-cyan-400 active:bg-cyan-600 text-slate-950 font-display font-bold text-xl tracking-wider rounded cursor-pointer transition-transform duration-150 whitespace-nowrap shrink-0"
             >
               START SHIFT
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleFullscreen();
+              }}
+              className={`px-4 py-3.5 border font-mono-tabular text-xs tracking-wider rounded cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+                isFullscreen
+                  ? 'bg-cyan-950/90 border-cyan-500/70 text-cyan-300'
+                  : 'bg-[#0f172a] hover:bg-[#1e293b] text-slate-200 border-slate-700'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                {isFullscreen ? (
+                  <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+                ) : (
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                )}
+              </svg>
+              <span>{isFullscreen ? 'EXIT FULLSCREEN' : 'FULLSCREEN'}</span>
             </button>
 
             <button
@@ -270,6 +296,23 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
               className="w-full py-3 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-display font-bold text-lg tracking-wider rounded cursor-pointer whitespace-nowrap"
             >
               RESUME SHIFT
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleFullscreen();
+              }}
+              className="w-full py-2.5 bg-[#151e2e] hover:bg-[#1e293b] text-cyan-300 border border-cyan-500/40 font-display font-semibold text-base tracking-wider rounded cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
+            >
+              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                {isFullscreen ? (
+                  <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+                ) : (
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                )}
+              </svg>
+              <span>{isFullscreen ? 'EXIT FULLSCREEN' : 'FULLSCREEN LANDSCAPE'}</span>
             </button>
             <button
               type="button"

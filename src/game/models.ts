@@ -1,15 +1,27 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { ThreatArchetype } from './rules';
+
+export type VipAnimState = 'walk' | 'run_to_cover' | 'crouch_hold' | 'idle';
+export type ThreatAnimState = 'aim' | 'shoot' | 'death';
 
 export interface VipActorRig {
   group: THREE.Group;
   bodyPivot: THREE.Group;
+  fallbackGroup: THREE.Group;
+  gltfRoot: THREE.Object3D | null;
+  mixer: THREE.AnimationMixer | null;
+  actions: Partial<Record<VipAnimState, THREE.AnimationAction>>;
+  activeState: VipAnimState;
   leftLeg: THREE.Mesh;
   rightLeg: THREE.Mesh;
   leftArm: THREE.Mesh;
   rightArm: THREE.Mesh;
   headGroup: THREE.Group;
   escortRing: THREE.Mesh;
+  usingGltf: boolean;
+  updateAnimation: (dt: number, targetState: VipAnimState, walkDistance: number, crouchAmount: number) => void;
 }
 
 export interface ThreatActorRig {
@@ -18,6 +30,12 @@ export interface ThreatActorRig {
   label: string;
   group: THREE.Group;
   bodyGroup: THREE.Group;
+  fallbackGroup: THREE.Group;
+  gltfRoot: THREE.Object3D | null;
+  mixer: THREE.AnimationMixer | null;
+  actions: Partial<Record<ThreatAnimState, THREE.AnimationAction>>;
+  activeAnimState: ThreatAnimState;
+  usingGltf: boolean;
   hitboxMesh: THREE.Mesh;
   muzzleOffset: THREE.Vector3;
   laserLine: THREE.Line;
@@ -25,12 +43,14 @@ export interface ThreatActorRig {
   spawnPos: THREE.Vector3;
   patrolOffset: THREE.Vector3;
   active: boolean;
-  koTimer: number; // > 0 when defeated and toppling
+  koTimer: number; // > 0 when defeated
   lockTimer: number; // counts 0 -> 1.6s
   cooldownTimer: number;
   patrolPhase: number;
   hitFlashTimer: number;
   isBodyBlocked: boolean;
+  setAnimState: (nextState: ThreatAnimState) => void;
+  updateAnimation: (dt: number) => void;
 }
 
 export interface CivilianActorRig {
@@ -54,10 +74,13 @@ export interface ArmoredSuvRig {
 
 export interface FirstPersonPistolRig {
   group: THREE.Group;
+  fallbackGroup: THREE.Group;
+  gltfGroup: THREE.Group;
   slideMesh: THREE.Mesh;
   magMesh: THREE.Mesh;
   muzzleFlash: THREE.Mesh;
   laserBeam: THREE.Mesh;
+  usingGltf: boolean;
 }
 
 const sharedContactShadowGeo = new THREE.CircleGeometry(0.55, 16);
@@ -68,6 +91,422 @@ const sharedContactShadowMat = new THREE.MeshBasicMaterial({
   opacity: 0.45,
   depthWrite: false,
 });
+
+// ============================================================================
+// GLTF / GLB Asset Cache & Zero-404 Procedural Texture Interceptor
+// ============================================================================
+
+interface LoadedModelCache {
+  femaleScene: THREE.Group | null;
+  maleScene: THREE.Group | null;
+  animationClips: THREE.AnimationClip[];
+  pistolScene: THREE.Group | null;
+  loaded: boolean;
+}
+
+const modelCache: LoadedModelCache = {
+  femaleScene: null,
+  maleScene: null,
+  animationClips: [],
+  pistolScene: null,
+  loaded: false,
+};
+
+let assetLoadPromise: Promise<LoadedModelCache> | null = null;
+const pendingVipRigs = new Set<VipActorRig>();
+const pendingThreatRigs = new Set<ThreatActorRig>();
+const pendingPistolRigs = new Set<FirstPersonPistolRig>();
+
+const proceduralDataUrlCache = new Map<string, string>();
+
+/**
+ * Generates tailored procedural PNG data URLs for any external texture URIs referenced
+ * inside Superhero_Female_FullBody.gltf and Superhero_Male_FullBody.gltf so GLTFLoader
+ * succeeds with zero 404 requests and authentic noir surface textures.
+ */
+function getProceduralTextureDataUrl(filename: string): string {
+  const cached = proceduralDataUrlCache.get(filename);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const lower = filename.toLowerCase();
+
+  if (lower.includes('normal')) {
+    // Neutral tangent-space normal map
+    ctx.fillStyle = 'rgb(128, 128, 255)';
+    ctx.fillRect(0, 0, 128, 128);
+  } else if (lower.includes('roughness')) {
+    // GLTF metallicRoughness: G = roughness, B = metalness
+    ctx.fillStyle = 'rgb(0, 145, 35)';
+    ctx.fillRect(0, 0, 128, 128);
+  } else if (lower.includes('superhero_female')) {
+    // Luminous white/ivory coat base color with subtle tailoring contrast so VIP pops in the dark rain
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 88, 128, 40);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(6, 6, 116, 116);
+  } else if (lower.includes('superhero_male')) {
+    // Dark tactical charcoal/obsidian suit base color for attackers
+    ctx.fillStyle = '#141c2b';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = '#0c111c';
+    ctx.fillRect(16, 16, 96, 96);
+    ctx.strokeStyle = '#26344d';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(8, 8, 112, 112);
+  } else if (lower.includes('hair')) {
+    // Deep noir espresso/obsidian hair
+    ctx.fillStyle = '#12151f';
+    ctx.fillRect(0, 0, 128, 128);
+  } else if (lower.includes('eye')) {
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = '#291d16';
+    ctx.beginPath();
+    ctx.arc(64, 64, 34, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 128, 128);
+  }
+
+  const dataUrl = canvas.toDataURL('image/png');
+  proceduralDataUrlCache.set(filename, dataUrl);
+  return dataUrl;
+}
+
+function createZero404GltfLoader(): GLTFLoader {
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => {
+    if (/\.png(\?.*)?$/i.test(url) && url.includes('T_')) {
+      const parts = url.split('/');
+      const filename = parts[parts.length - 1];
+      return getProceduralTextureDataUrl(filename);
+    }
+    return url;
+  });
+  return new GLTFLoader(manager);
+}
+
+function loadGltfPromise(loader: GLTFLoader, url: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    loader.load(url, resolve, undefined, reject);
+  });
+}
+
+/**
+ * Loads all 4 GLTF/GLB assets from /models/ once and upgrades any active rigs.
+ */
+export function preloadGameModels(): Promise<LoadedModelCache> {
+  if (assetLoadPromise) return assetLoadPromise;
+
+  const loader = createZero404GltfLoader();
+  const baseUrl = import.meta.env.BASE_URL || './';
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+
+  assetLoadPromise = (async () => {
+    const [femaleRes, maleRes, ualRes, pistolRes] = await Promise.allSettled([
+      loadGltfPromise(loader, `${normalizedBase}models/Superhero_Female_FullBody.gltf`),
+      loadGltfPromise(loader, `${normalizedBase}models/Superhero_Male_FullBody.gltf`),
+      loadGltfPromise(loader, `${normalizedBase}models/UAL1_Standard.glb`),
+      loadGltfPromise(loader, `${normalizedBase}models/Pistol%20by%20Quaternius%20-%20J3i9KDQ3kt.glb`),
+    ]);
+
+    if (femaleRes.status === 'fulfilled' && femaleRes.value?.scene) {
+      modelCache.femaleScene = femaleRes.value.scene;
+    }
+    if (maleRes.status === 'fulfilled' && maleRes.value?.scene) {
+      modelCache.maleScene = maleRes.value.scene;
+    }
+    if (ualRes.status === 'fulfilled' && Array.isArray(ualRes.value?.animations)) {
+      modelCache.animationClips = ualRes.value.animations;
+    }
+    if (pistolRes.status === 'fulfilled' && pistolRes.value?.scene) {
+      modelCache.pistolScene = pistolRes.value.scene;
+    }
+
+    modelCache.loaded = true;
+
+    // Upgrade any already-mounted rigs in place
+    pendingVipRigs.forEach((rig) => attachGltfToVipRig(rig));
+    pendingThreatRigs.forEach((rig) => attachGltfToThreatRig(rig));
+    pendingPistolRigs.forEach((rig) => attachGltfToPistolRig(rig));
+    pendingVipRigs.clear();
+    pendingThreatRigs.clear();
+    pendingPistolRigs.clear();
+
+    return modelCache;
+  })();
+
+  return assetLoadPromise;
+}
+
+function findClip(clips: THREE.AnimationClip[], preferredNames: string[]): THREE.AnimationClip | null {
+  for (const name of preferredNames) {
+    const found = THREE.AnimationClip.findByName(clips, name);
+    if (found) return found;
+  }
+  return clips[0] || null;
+}
+
+function attachGltfToVipRig(rig: VipActorRig): void {
+  if (rig.usingGltf || !modelCache.femaleScene) return;
+
+  try {
+    const clonedFemale = SkeletonUtils.clone(modelCache.femaleScene);
+
+    // Measure bounding box to ground cleanly on the alley floor (y = 0) and scale to ~1.74m
+    const box = new THREE.Box3().setFromObject(clonedFemale);
+    const size = box.getSize(new THREE.Vector3());
+    const targetHeight = 1.74;
+    const scale = size.y > 0.01 ? targetHeight / size.y : 1.0;
+    clonedFemale.scale.setScalar(scale);
+
+    const scaledBox = new THREE.Box3().setFromObject(clonedFemale);
+    clonedFemale.position.y = -scaledBox.min.y;
+    // Rotate 180 deg around Y so she faces -Z down the alley toward the extraction SUV
+    clonedFemale.rotation.y = Math.PI;
+
+    // Apply textures/materials while keeping a clear bright/ivory coat highlight so she stays readable in the rain
+    clonedFemale.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+
+        const oldMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const matName = oldMat?.name || '';
+
+        if (matName.includes('Hair') || mesh.name.includes('Eyebrow')) {
+          mesh.material = new THREE.MeshStandardMaterial({
+            color: 0x141824,
+            map: (oldMat as THREE.MeshStandardMaterial)?.map || null,
+            normalMap: (oldMat as THREE.MeshStandardMaterial)?.normalMap || null,
+            roughness: 0.72,
+            metalness: 0.1,
+          });
+        } else if (matName.includes('Eye') || mesh.name.includes('Eye')) {
+          mesh.material = new THREE.MeshStandardMaterial({
+            color: 0xf8fafc,
+            map: (oldMat as THREE.MeshStandardMaterial)?.map || null,
+            roughness: 0.25,
+            metalness: 0.05,
+          });
+        } else {
+          // Bright ivory coat highlight so the VIP is always readable in dark rain
+          mesh.material = new THREE.MeshStandardMaterial({
+            color: 0xf8fafc,
+            map: (oldMat as THREE.MeshStandardMaterial)?.map || null,
+            normalMap: (oldMat as THREE.MeshStandardMaterial)?.normalMap || null,
+            roughnessMap: (oldMat as THREE.MeshStandardMaterial)?.roughnessMap || null,
+            roughness: 0.36,
+            metalness: 0.12,
+            emissive: 0x3b4d66,
+            emissiveIntensity: 0.38,
+          });
+        }
+      }
+    });
+
+    rig.bodyPivot.add(clonedFemale);
+    rig.fallbackGroup.visible = false;
+    rig.gltfRoot = clonedFemale;
+    rig.usingGltf = true;
+
+    // Bind animations from UAL1_Standard.glb via THREE.AnimationMixer
+    if (modelCache.animationClips.length > 0) {
+      const mixer = new THREE.AnimationMixer(clonedFemale);
+      rig.mixer = mixer;
+
+      const walkClip = findClip(modelCache.animationClips, ['Walk_Loop', 'Walk_Formal_Loop']);
+      const runClip = findClip(modelCache.animationClips, ['Jog_Fwd_Loop', 'Sprint_Loop']);
+      const crouchClip = findClip(modelCache.animationClips, ['Crouch_Idle_Loop', 'Crouch_Fwd_Loop']);
+      const idleClip = findClip(modelCache.animationClips, ['Idle_Loop', 'Idle_Talking_Loop']);
+
+      if (walkClip) rig.actions.walk = mixer.clipAction(walkClip);
+      if (runClip) rig.actions.run_to_cover = mixer.clipAction(runClip);
+      if (crouchClip) rig.actions.crouch_hold = mixer.clipAction(crouchClip);
+      if (idleClip) rig.actions.idle = mixer.clipAction(idleClip);
+
+      const initialAction = rig.actions[rig.activeState] || rig.actions.walk || rig.actions.idle;
+      if (initialAction) {
+        initialAction.reset().play();
+      }
+    }
+  } catch {
+    // Keep fallback box geometry if cloning or setup fails
+  }
+}
+
+function attachGltfToThreatRig(rig: ThreatActorRig): void {
+  if (rig.usingGltf || !modelCache.maleScene) return;
+
+  try {
+    const clonedMale = SkeletonUtils.clone(modelCache.maleScene);
+
+    // Measure and ground cleanly at y = 0, scale to ~1.82m tall
+    const box = new THREE.Box3().setFromObject(clonedMale);
+    const size = box.getSize(new THREE.Vector3());
+    const targetHeight = 1.82;
+    const scale = size.y > 0.01 ? targetHeight / size.y : 1.0;
+    clonedMale.scale.setScalar(scale);
+
+    const scaledBox = new THREE.Box3().setFromObject(clonedMale);
+    clonedMale.position.y = -scaledBox.min.y;
+
+    const suitColor =
+      rig.archetype === 'rooftop_sniper'
+        ? 0x111827
+        : rig.archetype === 'doorway_ambusher'
+        ? 0x1a2436
+        : 0x171924;
+
+    const accentEmissive =
+      rig.archetype === 'rooftop_sniper'
+        ? 0x3b0d11
+        : rig.archetype === 'doorway_ambusher'
+        ? 0x332008
+        : 0x2e0b22;
+
+    clonedMale.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+
+        const oldMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const matName = oldMat?.name || '';
+
+        if (matName.includes('Hair')) {
+          mesh.material = new THREE.MeshStandardMaterial({
+            color: 0x0f131d,
+            roughness: 0.78,
+            metalness: 0.1,
+          });
+        } else if (matName.includes('Eye')) {
+          // Tactical visor/eyes glow slightly so silhouette is readable
+          mesh.material = new THREE.MeshStandardMaterial({
+            color: 0xef4444,
+            emissive: 0xef4444,
+            emissiveIntensity: 1.4,
+            roughness: 0.2,
+          });
+        } else {
+          mesh.material = new THREE.MeshStandardMaterial({
+            color: suitColor,
+            map: (oldMat as THREE.MeshStandardMaterial)?.map || null,
+            normalMap: (oldMat as THREE.MeshStandardMaterial)?.normalMap || null,
+            roughnessMap: (oldMat as THREE.MeshStandardMaterial)?.roughnessMap || null,
+            roughness: 0.52,
+            metalness: 0.28,
+            emissive: accentEmissive,
+            emissiveIntensity: 0.45,
+          });
+        }
+      }
+    });
+
+    // Attach compact dark tactical weapon prop to right hand bone (hand_r) if present
+    const rightHandBone = clonedMale.getObjectByName('hand_r');
+    if (rightHandBone) {
+      const gunProp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.12, 0.34),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.85 })
+      );
+      gunProp.position.set(0, 0.05, 0.14);
+      rightHandBone.add(gunProp);
+    }
+
+    rig.bodyGroup.add(clonedMale);
+    rig.fallbackGroup.visible = false;
+    rig.gltfRoot = clonedMale;
+    rig.usingGltf = true;
+    // Anchor red laser sight origin directly to chest/weapon height
+    rig.muzzleOffset.set(0.14, 1.38, 0.42);
+
+    if (modelCache.animationClips.length > 0) {
+      const mixer = new THREE.AnimationMixer(clonedMale);
+      rig.mixer = mixer;
+
+      const aimClip = findClip(modelCache.animationClips, [
+        'Pistol_Aim_Neutral',
+        'Pistol_Idle_Loop',
+        'Idle_Loop',
+      ]);
+      const shootClip = findClip(modelCache.animationClips, ['Pistol_Shoot', 'Pistol_Aim_Neutral']);
+      const deathClip = findClip(modelCache.animationClips, ['Death01', 'Hit_Chest']);
+
+      if (aimClip) {
+        const action = mixer.clipAction(aimClip);
+        rig.actions.aim = action;
+      }
+      if (shootClip) {
+        const action = mixer.clipAction(shootClip);
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = false;
+        rig.actions.shoot = action;
+      }
+      if (deathClip) {
+        const action = mixer.clipAction(deathClip);
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+        rig.actions.death = action;
+      }
+
+      const startAction = rig.actions[rig.activeAnimState] || rig.actions.aim;
+      if (startAction) {
+        startAction.reset().play();
+      }
+    }
+  } catch {
+    // Keep fallback box geometry if error occurs
+  }
+}
+
+function attachGltfToPistolRig(rig: FirstPersonPistolRig): void {
+  if (rig.usingGltf || !modelCache.pistolScene) return;
+
+  try {
+    const pistolClone = modelCache.pistolScene.clone(true);
+
+    // Orient Pistol by Quaternius so barrel (+X in asset world space) points along -Z (forward down camera sightline)
+    pistolClone.rotation.set(0, Math.PI / 2, 0);
+    pistolClone.scale.setScalar(0.155);
+    pistolClone.position.set(0, -0.02, 0.02);
+
+    pistolClone.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.frustumCulled = false;
+
+        const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          const stdMat = (mat as THREE.MeshStandardMaterial).clone();
+          stdMat.envMapIntensity = 1.3;
+          stdMat.roughness = Math.min(0.42, stdMat.roughness);
+          stdMat.metalness = Math.max(0.65, stdMat.metalness);
+          mesh.material = stdMat;
+        }
+      }
+    });
+
+    rig.gltfGroup.add(pistolClone);
+    rig.fallbackGroup.visible = false;
+    rig.usingGltf = true;
+  } catch {
+    // Keep fallback box geometry if error occurs
+  }
+}
 
 /**
  * Creates a procedural asphalt micro-relief bump/roughness texture.
@@ -93,7 +532,6 @@ export function createWetAsphaltTextures(maxAnisotropy: number): {
   rCtx.fillStyle = '#8a8a8a';
   rCtx.fillRect(0, 0, size, size);
 
-  // Dark wet puddles (moderate-low roughness for subtle noir sheen without harsh white glare)
   for (let i = 0; i < 28; i++) {
     const px = Math.random() * size;
     const py = Math.random() * size;
@@ -135,12 +573,19 @@ export function createWetAsphaltTextures(maxAnisotropy: number): {
 }
 
 /**
- * Builds the VIP ("The Girl") in a luminous white/ivory trench coat (9-part composite Group).
+ * Builds the VIP ("The Girl") using /models/Superhero_Female_FullBody.gltf
+ * animated with /models/UAL1_Standard.glb via THREE.AnimationMixer,
+ * with a fallback procedural mesh only if the GLTF fails to load.
  */
 export function createVipActor(): VipActorRig {
+  preloadGameModels();
+
   const group = new THREE.Group();
   const bodyPivot = new THREE.Group();
   group.add(bodyPivot);
+
+  const fallbackGroup = new THREE.Group();
+  bodyPivot.add(fallbackGroup);
 
   const ivoryCoatMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
@@ -149,95 +594,80 @@ export function createVipActor(): VipActorRig {
     emissive: 0x334155,
     emissiveIntensity: 0.32,
   });
-
   const lapelMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
     roughness: 0.68,
     metalness: 0.05,
   });
-
   const darkBootMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
     roughness: 0.25,
     metalness: 0.35,
   });
-
   const beltMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     roughness: 0.4,
     metalness: 0.65,
   });
-
   const buckleMat = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     roughness: 0.2,
     metalness: 0.9,
   });
-
   const skinMat = new THREE.MeshStandardMaterial({
     color: 0xf1f5f9,
     roughness: 0.55,
     metalness: 0.05,
   });
-
   const hairMat = new THREE.MeshStandardMaterial({
     color: 0x090d16,
     roughness: 0.75,
     metalness: 0.1,
   });
 
-  // 1 & 2. Articulated legs/boots
   const legGeo = new THREE.BoxGeometry(0.15, 0.68, 0.16);
   legGeo.translate(0, -0.34, 0);
   const leftLeg = new THREE.Mesh(legGeo, darkBootMat);
   leftLeg.position.set(-0.12, 0.68, 0);
-  bodyPivot.add(leftLeg);
+  fallbackGroup.add(leftLeg);
 
   const rightLeg = new THREE.Mesh(legGeo, darkBootMat);
   rightLeg.position.set(0.12, 0.68, 0);
-  bodyPivot.add(rightLeg);
+  fallbackGroup.add(rightLeg);
 
-  // 3. Flared Ivory Trench Coat Skirt + Torso
-  const coatLowerGeo = new THREE.CylinderGeometry(0.22, 0.34, 0.58, 8);
-  const coatLower = new THREE.Mesh(coatLowerGeo, ivoryCoatMat);
+  const coatLower = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.58, 8), ivoryCoatMat);
   coatLower.position.set(0, 0.74, 0);
-  bodyPivot.add(coatLower);
+  fallbackGroup.add(coatLower);
 
-  const coatUpperGeo = new THREE.BoxGeometry(0.44, 0.54, 0.26);
-  const coatUpper = new THREE.Mesh(coatUpperGeo, ivoryCoatMat);
+  const coatUpper = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.54, 0.26), ivoryCoatMat);
   coatUpper.position.set(0, 1.18, 0);
-  bodyPivot.add(coatUpper);
+  fallbackGroup.add(coatUpper);
 
-  // 4. Coat Collar & Lapels
-  const collarGeo = new THREE.BoxGeometry(0.48, 0.16, 0.3);
-  const collar = new THREE.Mesh(collarGeo, lapelMat);
+  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.16, 0.3), lapelMat);
   collar.position.set(0, 1.43, 0.01);
-  bodyPivot.add(collar);
+  fallbackGroup.add(collar);
 
-  // 5. Waist Belt + Gold Buckle Accent
   const belt = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.28), beltMat);
   belt.position.set(0, 0.96, 0);
-  bodyPivot.add(belt);
+  fallbackGroup.add(belt);
 
   const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.3), buckleMat);
   buckle.position.set(0, 0.96, 0);
-  bodyPivot.add(buckle);
+  fallbackGroup.add(buckle);
 
-  // 6 & 7. Left & Right Ivory Coat Sleeves
   const armGeo = new THREE.BoxGeometry(0.13, 0.54, 0.14);
   armGeo.translate(0, -0.24, 0);
   const leftArm = new THREE.Mesh(armGeo, ivoryCoatMat);
   leftArm.position.set(-0.29, 1.38, 0);
-  bodyPivot.add(leftArm);
+  fallbackGroup.add(leftArm);
 
   const rightArm = new THREE.Mesh(armGeo, ivoryCoatMat);
   rightArm.position.set(0.29, 1.38, 0);
-  bodyPivot.add(rightArm);
+  fallbackGroup.add(rightArm);
 
-  // 8 & 9. Head & Stylized Noir Bob Hair
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.54, 0);
-  bodyPivot.add(headGroup);
+  fallbackGroup.add(headGroup);
 
   const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.24), skinMat);
   headMesh.position.set(0, 0.11, 0);
@@ -251,7 +681,6 @@ export function createVipActor(): VipActorRig {
   hairBack.position.set(0, 0.12, 0.09);
   headGroup.add(hairBack);
 
-  // Ground contact shadow + subtle escort perimeter ring
   const shadow = new THREE.Mesh(sharedContactShadowGeo, sharedContactShadowMat);
   shadow.position.y = 0.015;
   group.add(shadow);
@@ -269,21 +698,60 @@ export function createVipActor(): VipActorRig {
   escortRing.position.y = 0.022;
   group.add(escortRing);
 
-  return {
+  const rig: VipActorRig = {
     group,
     bodyPivot,
+    fallbackGroup,
+    gltfRoot: null,
+    mixer: null,
+    actions: {},
+    activeState: 'walk',
     leftLeg,
     rightLeg,
     leftArm,
     rightArm,
     headGroup,
     escortRing,
+    usingGltf: false,
+    updateAnimation(dt: number, targetState: VipAnimState, walkDistance: number, crouchAmount: number) {
+      if (this.usingGltf && this.mixer) {
+        if (this.activeState !== targetState) {
+          const prevAction = this.actions[this.activeState];
+          const nextAction = this.actions[targetState] || this.actions.walk;
+          if (nextAction && prevAction !== nextAction) {
+            nextAction.reset().fadeIn(0.2).play();
+            if (prevAction) prevAction.fadeOut(0.2);
+          }
+          this.activeState = targetState;
+        }
+        this.bodyPivot.position.y = 0;
+        this.bodyPivot.rotation.x = 0;
+        this.mixer.update(dt);
+      } else {
+        // Fallback procedural animation if GLTF failed to load
+        this.bodyPivot.position.y = -crouchAmount * 0.42;
+        this.bodyPivot.rotation.x = crouchAmount * 0.28;
+        const stride = Math.sin(walkDistance * 4.2) * (1 - crouchAmount * 0.85);
+        this.leftLeg.rotation.x = stride * 0.48;
+        this.rightLeg.rotation.x = -stride * 0.48;
+        this.leftArm.rotation.x = -stride * 0.35;
+        this.rightArm.rotation.x = stride * 0.35;
+      }
+    },
   };
+
+  pendingVipRigs.add(rig);
+  if (modelCache.loaded) {
+    attachGltfToVipRig(rig);
+  }
+
+  return rig;
 }
 
 /**
- * Builds a stylized dark-coated Threat actor with distinct silhouette by archetype,
- * red laser sight line, and raycast hitbox proxy.
+ * Builds an Enemy Threat actor using /models/Superhero_Male_FullBody.gltf
+ * cloned via SkeletonUtils.clone and animated with /models/UAL1_Standard.glb,
+ * with red laser sight anchored to chest/weapon height.
  */
 export function createThreatActor(
   id: string,
@@ -293,11 +761,16 @@ export function createThreatActor(
   patrolOffset: THREE.Vector3,
   scene: THREE.Scene
 ): ThreatActorRig {
+  preloadGameModels();
+
   const group = new THREE.Group();
   group.position.copy(spawnPos);
 
   const bodyGroup = new THREE.Group();
   group.add(bodyGroup);
+
+  const fallbackGroup = new THREE.Group();
+  bodyGroup.add(fallbackGroup);
 
   const coatColor =
     archetype === 'rooftop_sniper'
@@ -318,66 +791,57 @@ export function createThreatActor(
     roughness: 0.72,
     metalness: 0.15,
   });
-
   const vestMat = new THREE.MeshStandardMaterial({
     color: 0x090d16,
     roughness: 0.35,
     metalness: 0.55,
   });
-
   const visorMat = new THREE.MeshStandardMaterial({
     color: trimColor,
     emissive: trimColor,
     emissiveIntensity: 1.6,
     roughness: 0.2,
   });
-
   const gunMat = new THREE.MeshStandardMaterial({
     color: 0x1f2937,
     roughness: 0.25,
     metalness: 0.85,
   });
 
-  // Legs
   const legGeo = new THREE.BoxGeometry(0.18, 0.75, 0.18);
   const leftLeg = new THREE.Mesh(legGeo, vestMat);
   leftLeg.position.set(-0.14, 0.375, 0);
-  bodyGroup.add(leftLeg);
+  fallbackGroup.add(leftLeg);
 
   const rightLeg = new THREE.Mesh(legGeo, vestMat);
   rightLeg.position.set(0.14, 0.375, 0);
-  bodyGroup.add(rightLeg);
+  fallbackGroup.add(rightLeg);
 
-  // Torso & Trench Coat
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.68, 0.32), coatMat);
   torso.position.set(0, 1.08, 0);
-  bodyGroup.add(torso);
+  fallbackGroup.add(torso);
 
   const shoulderPad = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.36), vestMat);
   shoulderPad.position.set(0, 1.36, 0);
-  bodyGroup.add(shoulderPad);
+  fallbackGroup.add(shoulderPad);
 
-  // Head & glowing tactical visor so player can spot silhouette in the rain
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.28), coatMat);
   head.position.set(0, 1.58, 0);
-  bodyGroup.add(head);
+  fallbackGroup.add(head);
 
   const visor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.3), visorMat);
   visor.position.set(0, 1.6, 0.02);
-  bodyGroup.add(visor);
+  fallbackGroup.add(visor);
 
-  // Weapon & Laser Module
   const barrelLen = archetype === 'rooftop_sniper' ? 0.95 : 0.55;
   const weapon = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, barrelLen), gunMat);
   weapon.position.set(0.22, 1.28, barrelLen * 0.45);
-  bodyGroup.add(weapon);
+  fallbackGroup.add(weapon);
 
-  // Contact shadow
   const shadow = new THREE.Mesh(sharedContactShadowGeo, sharedContactShadowMat);
   shadow.position.y = 0.015;
   group.add(shadow);
 
-  // Generous invisible hitbox proxy for responsive raycasting
   const hitboxGeo = new THREE.BoxGeometry(1.15, 2.1, 1.15);
   const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
   const hitboxMesh = new THREE.Mesh(hitboxGeo, hitboxMat);
@@ -385,7 +849,6 @@ export function createThreatActor(
   hitboxMesh.userData.threatId = id;
   group.add(hitboxMesh);
 
-  // Thin Red Laser Sight Line in world space
   const laserPositions = new Float32Array([0, 0, 0, 0, 0, 0]);
   const laserGeo = new THREE.BufferGeometry();
   laserGeo.setAttribute('position', new THREE.BufferAttribute(laserPositions, 3));
@@ -401,14 +864,20 @@ export function createThreatActor(
 
   scene.add(group);
 
-  return {
+  const rig: ThreatActorRig = {
     id,
     archetype,
     label,
     group,
     bodyGroup,
+    fallbackGroup,
+    gltfRoot: null,
+    mixer: null,
+    actions: {},
+    activeAnimState: 'aim',
+    usingGltf: false,
     hitboxMesh,
-    muzzleOffset: new THREE.Vector3(0.22, 1.32, 0.4),
+    muzzleOffset: new THREE.Vector3(0.14, 1.38, 0.42),
     laserLine,
     laserMat,
     spawnPos: spawnPos.clone(),
@@ -420,7 +889,39 @@ export function createThreatActor(
     patrolPhase: Math.random() * Math.PI * 2,
     hitFlashTimer: 0,
     isBodyBlocked: false,
+    setAnimState(nextState: ThreatAnimState) {
+      if (this.activeAnimState === nextState) return;
+      if (this.usingGltf && this.mixer) {
+        const prev = this.actions[this.activeAnimState];
+        const next = this.actions[nextState];
+        if (next) {
+          next.reset().fadeIn(0.12).play();
+          if (prev && prev !== next) prev.fadeOut(0.12);
+        }
+      }
+      this.activeAnimState = nextState;
+    },
+    updateAnimation(dt: number) {
+      if (this.usingGltf && this.mixer) {
+        this.mixer.update(dt);
+      } else if (!this.active && this.koTimer > 0) {
+        // Fallback topple if GLTF not loaded
+        this.bodyGroup.rotation.x = THREE.MathUtils.lerp(
+          this.bodyGroup.rotation.x,
+          -Math.PI / 2,
+          dt * 10
+        );
+        this.bodyGroup.position.y = Math.max(-0.4, this.bodyGroup.position.y - dt * 1.2);
+      }
+    },
   };
+
+  pendingThreatRigs.add(rig);
+  if (modelCache.loaded) {
+    attachGltfToThreatRig(rig);
+  }
+
+  return rig;
 }
 
 /**
@@ -512,7 +1013,7 @@ export function createCivilianActor(
 export function createArmoredExtractionSuv(scene: THREE.Scene): ArmoredSuvRig {
   const group = new THREE.Group();
   group.position.set(0, 0, -262.5);
-  group.rotation.y = 0.18; // Angled slightly across the extraction barricade
+  group.rotation.y = 0.18;
 
   const armorBlackMat = new THREE.MeshStandardMaterial({
     color: 0x070a0f,
@@ -544,27 +1045,22 @@ export function createArmoredExtractionSuv(scene: THREE.Scene): ArmoredSuvRig {
     emissiveIntensity: 2.5,
   });
 
-  // 1. Main Armored Lower Body Hull
   const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.05, 5.4), armorBlackMat);
   lowerHull.position.set(0, 0.85, 0);
   group.add(lowerHull);
 
-  // 2. Armored Cabin Upper Greenhouse
   const upperCabin = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.82, 3.6), armorBlackMat);
   upperCabin.position.set(0, 1.72, -0.35);
   group.add(upperCabin);
 
-  // 3. Ballistic Tinted Windshield & Windows
   const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.68, 3.66), glassMat);
   windshield.position.set(0, 1.72, -0.35);
   group.add(windshield);
 
-  // 4. Front Heavy Bull-Bar
   const bullBar = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.65, 0.25), trimMat);
   bullBar.position.set(0, 0.72, 2.78);
   group.add(bullBar);
 
-  // 5-8. Four Heavy Armored Wheels
   const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.34, 16);
   wheelGeo.rotateZ(Math.PI / 2);
   const wheelPositions = [
@@ -579,7 +1075,6 @@ export function createArmoredExtractionSuv(scene: THREE.Scene): ArmoredSuvRig {
     group.add(wheel);
   });
 
-  // 9. Headlights + Volumetric Beam Cones
   const leftHeadlight = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.1), headlightMat);
   leftHeadlight.position.set(-0.82, 0.98, 2.71);
   group.add(leftHeadlight);
@@ -601,15 +1096,13 @@ export function createArmoredExtractionSuv(scene: THREE.Scene): ArmoredSuvRig {
   beamMesh.position.set(0, 0.75, 7.4);
   group.add(beamMesh);
 
-  // 10. Taillights & Extraction Beacon
   const tailBar = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 0.1), taillightMat);
   tailBar.position.set(0, 1.05, -2.71);
   group.add(tailBar);
 
-  // 11. Hinged Open Rear Passenger Door (VIP Boarding Side)
   const rearDoorPivot = new THREE.Group();
   rearDoorPivot.position.set(1.18, 1.15, 0.45);
-  rearDoorPivot.rotation.y = 1.18; // Open invitingly toward the approaching VIP!
+  rearDoorPivot.rotation.y = 1.18;
   group.add(rearDoorPivot);
 
   const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.38, 1.15), armorBlackMat);
@@ -620,7 +1113,6 @@ export function createArmoredExtractionSuv(scene: THREE.Scene): ArmoredSuvRig {
   doorWindow.position.set(0, 0.34, -0.57);
   rearDoorPivot.add(doorWindow);
 
-  // Interior warm cabin glow visible through open door
   const interiorGlow = new THREE.Mesh(
     new THREE.BoxGeometry(0.4, 1.1, 1.1),
     new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.32 })
@@ -633,11 +1125,20 @@ export function createArmoredExtractionSuv(scene: THREE.Scene): ArmoredSuvRig {
 }
 
 /**
- * Builds the first-person laser-sighted tactical pistol attached to the player's camera.
+ * Builds the first-person laser-sighted tactical pistol viewmodel using
+ * /models/Pistol by Quaternius - J3i9KDQ3kt.glb with fallback box geometry.
  */
 export function createFirstPersonPistol(): FirstPersonPistolRig {
+  preloadGameModels();
+
   const group = new THREE.Group();
   group.position.set(0.24, -0.22, -0.44);
+
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
+  const gltfGroup = new THREE.Group();
+  group.add(gltfGroup);
 
   const receiverMat = new THREE.MeshStandardMaterial({
     color: 0x111827,
@@ -651,27 +1152,24 @@ export function createFirstPersonPistol(): FirstPersonPistolRig {
   });
   const tritiumMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
 
-  // Grip & Lower Frame
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.13, 0.065), receiverMat);
   grip.position.set(0, -0.06, 0.06);
   grip.rotation.x = 0.24;
-  group.add(grip);
+  fallbackGroup.add(grip);
 
   const magMesh = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.12, 0.052), slideMat);
   magMesh.position.set(0, -0.07, 0.065);
   magMesh.rotation.x = 0.24;
-  group.add(magMesh);
+  fallbackGroup.add(magMesh);
 
   const lowerFrame = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.036, 0.24), receiverMat);
   lowerFrame.position.set(0, 0.0, -0.02);
-  group.add(lowerFrame);
+  fallbackGroup.add(lowerFrame);
 
-  // Slide
   const slideMesh = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.044, 0.25), slideMat);
   slideMesh.position.set(0, 0.036, -0.02);
-  group.add(slideMesh);
+  fallbackGroup.add(slideMesh);
 
-  // Tritium Front & Rear Sights
   const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.014, 0.012), tritiumMat);
   rearSight.position.set(0, 0.028, 0.09);
   slideMesh.add(rearSight);
@@ -680,10 +1178,9 @@ export function createFirstPersonPistol(): FirstPersonPistolRig {
   frontSight.position.set(0, 0.028, -0.11);
   slideMesh.add(frontSight);
 
-  // Under-barrel tactical laser sight module + cyan/red laser pointer beam
   const laserModule = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.028, 0.08), slideMat);
   laserModule.position.set(0, -0.028, -0.09);
-  group.add(laserModule);
+  fallbackGroup.add(laserModule);
 
   const laserBeamGeo = new THREE.CylinderGeometry(0.0025, 0.0025, 32, 6);
   laserBeamGeo.rotateX(Math.PI / 2);
@@ -695,10 +1192,9 @@ export function createFirstPersonPistol(): FirstPersonPistolRig {
     depthWrite: false,
   });
   const laserBeam = new THREE.Mesh(laserBeamGeo, laserBeamMat);
-  laserBeam.position.set(0, -0.028, -0.13);
+  laserBeam.position.set(0, 0.02, -0.18);
   group.add(laserBeam);
 
-  // Dynamic Muzzle Flash Mesh
   const flashGeo = new THREE.DodecahedronGeometry(0.075, 0);
   const flashMat = new THREE.MeshBasicMaterial({
     color: 0xfef08a,
@@ -706,15 +1202,25 @@ export function createFirstPersonPistol(): FirstPersonPistolRig {
     opacity: 0.95,
   });
   const muzzleFlash = new THREE.Mesh(flashGeo, flashMat);
-  muzzleFlash.position.set(0, 0.036, -0.19);
+  muzzleFlash.position.set(0, 0.055, -0.22);
   muzzleFlash.visible = false;
   group.add(muzzleFlash);
 
-  return {
+  const rig: FirstPersonPistolRig = {
     group,
+    fallbackGroup,
+    gltfGroup,
     slideMesh,
     magMesh,
     muzzleFlash,
     laserBeam,
+    usingGltf: false,
   };
+
+  pendingPistolRigs.add(rig);
+  if (modelCache.loaded) {
+    attachGltfToPistolRig(rig);
+  }
+
+  return rig;
 }

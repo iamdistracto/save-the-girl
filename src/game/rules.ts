@@ -59,10 +59,10 @@ export const FOCUS_RECHARGE_RATE = 0.35; // per second (recharges full bar in ~7
 export const FOCUS_TIME_SCALE = 0.5;
 export const MAX_VEST_ARMOR = 3;
 
-// Tuned so 260m walk (~242s walking) + 15 tactical HOLD engagements (~85s) = ~327s (5m 27s)
-export const VIP_MOVE_SPEED_MPS = 1.07;
-export const VIP_COVER_SPRINT_SPEED_MPS = 3.4;
-export const PLAYER_MOVE_SPEED_MPS = 5.2;
+// Brisk tactical escort pacing (~1.5x faster VIP walk & cover sprint speeds)
+export const VIP_MOVE_SPEED_MPS = 1.65;
+export const VIP_COVER_SPRINT_SPEED_MPS = 5.1;
+export const PLAYER_MOVE_SPEED_MPS = 6.2;
 
 export function getZoneForProgress(progressMeters: number): {
   zone: 1 | 2 | 3;

@@ -26,6 +26,14 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const chatScreenshotsDir = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(chatScreenshotsDir)) {
+            fs.rmSync(chatScreenshotsDir, {recursive: true, force: true});
+          }
+          const modelsGitkeep = path.resolve(distDir, 'models/.gitkeep');
+          if (fs.existsSync(modelsGitkeep)) {
+            fs.rmSync(modelsGitkeep, {force: true});
+          }
         },
       },
     ],

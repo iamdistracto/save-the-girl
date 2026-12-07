@@ -18,6 +18,8 @@ import {
   ENCOUNTER_WAVES,
   computeAimAssistAdjustment,
   dampAngleRad,
+  EXTRACTION_SUV_BOUNDS,
+  VIP_EXTRACTION_DOOR_POS,
 } from './rules';
 
 test('zone boundaries match 0-80m, 80-180m, and 180-260m specification', () => {
@@ -160,4 +162,19 @@ test('getVipExtractionQuote tailors thank-you dialogue to rank and zero-body-blo
   assert.ok(flawlessQuote.includes('thank you'));
   assert.notEqual(flawlessQuote, bodyBlockSQuote);
   assert.equal(standardQuote, 'We made it... I owe you my life. Thank you.');
+});
+
+test('armored extraction SUV has solid collision bounds and VIP extraction point sits cleanly beside open passenger door', () => {
+  // Walking directly into the SUV hull pushes the actor outside its bounds
+  const insideSuv = resolveCoverObstacleCollision(0.1, EXTRACTION_SUV_BOUNDS.z + 0.5, 0.52);
+  assert.equal(insideSuv.collided, true);
+
+  // VIP extraction door position is laterally offset 1.6-2.0m beside the SUV centerline and does not collide with the SUV
+  assert.ok(VIP_EXTRACTION_DOOR_POS.x >= 1.6 && VIP_EXTRACTION_DOOR_POS.x <= 2.0);
+  const doorCol = resolveCoverObstacleCollision(
+    VIP_EXTRACTION_DOOR_POS.x,
+    VIP_EXTRACTION_DOOR_POS.z,
+    0.55
+  );
+  assert.equal(doorCol.collided, false);
 });

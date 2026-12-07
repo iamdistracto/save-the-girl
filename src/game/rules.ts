@@ -406,8 +406,29 @@ export function getVipCoverHoldTarget(
 }
 
 /**
+ * Solid XZ bounding box for the waiting Armored Extraction SUV at the end of the alley
+ * so neither the player nor the VIP can walk through the vehicle hull.
+ */
+export const EXTRACTION_SUV_BOUNDS = {
+  x: 0.0,
+  z: -262.5,
+  halfX: 1.28,
+  halfZ: 2.75,
+};
+
+/**
+ * Final VIP extraction stop position cleanly outside beside the SUV's open passenger door
+ * (offset laterally by +1.85m from the vehicle centerline so she stands fully visible in front of/beside the open door).
+ */
+export const VIP_EXTRACTION_DOOR_POS: Vec3 = {
+  x: 1.85,
+  y: 0.0,
+  z: -261.15,
+};
+
+/**
  * Resolves 2D XZ bounding-box + actor-radius collision against all cover obstacles
- * so neither the VIP nor the player can walk or crouch inside a cover box.
+ * AND the Armored Extraction SUV so neither the VIP nor the player can walk or clip inside a cover box or vehicle.
  */
 export function resolveCoverObstacleCollision(
   x: number,
@@ -444,6 +465,27 @@ export function resolveCoverObstacleCollision(
         // Push out toward the back edge (+Z) if inside the back half, or front edge (-Z) if in front
         const signZ = dz >= 0 ? 1 : -1;
         outZ = node.z + signZ * expandZ;
+      }
+    }
+  }
+
+  // Also resolve collision against the Armored Extraction SUV hull at z = -262.5
+  if (Math.abs(outZ - EXTRACTION_SUV_BOUNDS.z) <= EXTRACTION_SUV_BOUNDS.halfZ + actorRadius + 0.5) {
+    const suvExpandX = EXTRACTION_SUV_BOUNDS.halfX + actorRadius;
+    const suvExpandZ = EXTRACTION_SUV_BOUNDS.halfZ + actorRadius;
+    const sdx = outX - EXTRACTION_SUV_BOUNDS.x;
+    const sdz = outZ - EXTRACTION_SUV_BOUNDS.z;
+
+    if (Math.abs(sdx) < suvExpandX && Math.abs(sdz) < suvExpandZ) {
+      collided = true;
+      const penX = suvExpandX - Math.abs(sdx);
+      const penZ = suvExpandZ - Math.abs(sdz);
+      if (penX < penZ) {
+        const signX = sdx >= 0 ? 1 : -1;
+        outX = EXTRACTION_SUV_BOUNDS.x + signX * suvExpandX;
+      } else {
+        const signZ = sdz >= 0 ? 1 : -1;
+        outZ = EXTRACTION_SUV_BOUNDS.z + signZ * suvExpandZ;
       }
     }
   }

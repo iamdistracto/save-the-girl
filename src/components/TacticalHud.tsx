@@ -240,18 +240,18 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
     return (
       <main
         aria-label="Save The Girl Title Screen"
-        className="fixed inset-0 z-20 flex flex-col justify-between p-6 md:p-12 pointer-events-none"
+        className="fixed inset-0 z-20 flex flex-col justify-between p-6 md:p-12 [@media(max-height:450px)]:px-5 [@media(max-height:450px)]:py-2.5 pointer-events-none overflow-hidden"
         style={{
           background:
             'linear-gradient(90deg, rgba(6,8,13,0.92) 0%, rgba(6,8,13,0.68) 38%, rgba(6,8,13,0.05) 68%, rgba(6,8,13,0.0) 100%)',
         }}
       >
-        <div className="max-w-xl my-auto pointer-events-auto">
+        <div className="max-w-xl my-auto [@media(max-height:450px)]:my-0 pointer-events-auto">
           {/* Bespoke Inline SVG Title Emblem & Lockup */}
-          <div className="mb-6">
+          <div className="mb-6 [@media(max-height:450px)]:mb-1.5">
             <svg
               viewBox="0 0 520 148"
-              className="w-full max-w-[460px] h-auto overflow-visible"
+              className="w-full max-w-[460px] [@media(max-height:450px)]:max-w-[290px] h-auto overflow-visible"
               role="img"
               aria-label="SAVE THE GIRL — Close Protection Tactical Escort"
             >
@@ -308,7 +308,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             </svg>
 
             {/* Subtle Creator Identity Beneath Title Subtitle */}
-            <div className="mt-1.5 pl-[68px] sm:pl-[74px] flex items-center gap-2.5 text-[11px] font-mono-tabular tracking-[0.2em] text-slate-400">
+            <div className="mt-1.5 [@media(max-height:450px)]:mt-0.5 pl-[68px] sm:pl-[74px] [@media(max-height:450px)]:pl-[48px] flex items-center gap-2.5 text-[11px] [@media(max-height:450px)]:text-[10px] font-mono-tabular tracking-[0.2em] text-slate-400">
               <span>CREATED BY DISTRACTO</span>
               <a
                 href="https://github.com/iamdistracto"
@@ -321,14 +321,14 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
             </div>
           </div>
 
-          <p className="text-slate-300 text-sm md:text-base leading-relaxed mb-7 max-w-md">
+          <p className="text-slate-300 text-sm md:text-base [@media(max-height:450px)]:text-xs leading-relaxed [@media(max-height:450px)]:leading-snug mb-7 [@media(max-height:450px)]:mb-2.5 max-w-md">
             Escort the VIP in the ivory coat from the backstage club exit through 260 meters of
             neon-lit crossfire to the waiting armored SUV. Spot sniper laser locks early, command
             her to <span className="text-amber-400 font-semibold">HOLD</span> behind cover, or step
             into the laser beam yourself to take the hit on your Kevlar vest.
           </p>
 
-          <div className="flex flex-wrap items-center gap-3.5">
+          <div className="flex flex-wrap items-center gap-3.5 [@media(max-height:450px)]:gap-2">
             <button
               type="button"
               data-start="true"
@@ -336,7 +336,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
                 e.currentTarget.blur();
                 onStartMission();
               }}
-              className="px-7 py-3.5 bg-cyan-500 hover:bg-cyan-400 active:bg-cyan-600 text-slate-950 font-display font-bold text-xl tracking-wider rounded cursor-pointer transition-transform duration-150 whitespace-nowrap shrink-0"
+              className="px-7 py-3.5 [@media(max-height:450px)]:px-5 [@media(max-height:450px)]:py-2 bg-cyan-500 hover:bg-cyan-400 active:bg-cyan-600 text-slate-950 font-display font-bold text-xl [@media(max-height:450px)]:text-base tracking-wider rounded cursor-pointer transition-transform duration-150 whitespace-nowrap shrink-0"
             >
               START SHIFT
             </button>
@@ -347,13 +347,13 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
                 e.currentTarget.blur();
                 onToggleFullscreen();
               }}
-              className={`px-4 py-3.5 border font-mono-tabular text-xs tracking-wider rounded cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+              className={`px-4 py-3.5 [@media(max-height:450px)]:px-3 [@media(max-height:450px)]:py-2 border font-mono-tabular text-xs [@media(max-height:450px)]:text-[11px] tracking-wider rounded cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
                 isFullscreen
                   ? 'bg-cyan-950/90 border-cyan-500/70 text-cyan-300'
                   : 'bg-[#0f172a] hover:bg-[#1e293b] text-slate-200 border-slate-700'
               }`}
             >
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg viewBox="0 0 24 24" className="w-4 h-4 [@media(max-height:450px)]:w-3.5 [@media(max-height:450px)]:h-3.5" fill="none" stroke="currentColor" strokeWidth="2">
                 {isFullscreen ? (
                   <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
                 ) : (
@@ -369,7 +369,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
                 e.currentTarget.blur();
                 onToggleTouchControls();
               }}
-              className="px-4 py-3.5 bg-[#0f172a] hover:bg-[#1e293b] text-slate-200 border border-slate-700 font-mono-tabular text-xs tracking-wider rounded cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              className="px-4 py-3.5 [@media(max-height:450px)]:px-3 [@media(max-height:450px)]:py-2 bg-[#0f172a] hover:bg-[#1e293b] text-slate-200 border border-slate-700 font-mono-tabular text-xs [@media(max-height:450px)]:text-[11px] tracking-wider rounded cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               {showTouchControls ? 'TOUCH HUD: ON' : 'TOUCH HUD: AUTO'}
             </button>
@@ -380,7 +380,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
                 e.currentTarget.blur();
                 onToggleMute();
               }}
-              className="px-4 py-3.5 bg-[#0f172a] hover:bg-[#1e293b] text-slate-200 border border-slate-700 font-mono-tabular text-xs tracking-wider rounded cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              className="px-4 py-3.5 [@media(max-height:450px)]:px-3 [@media(max-height:450px)]:py-2 bg-[#0f172a] hover:bg-[#1e293b] text-slate-200 border border-slate-700 font-mono-tabular text-xs [@media(max-height:450px)]:text-[11px] tracking-wider rounded cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               {isMuted ? 'AUDIO: MUTED' : 'AUDIO: ACTIVE'}
             </button>
@@ -388,12 +388,12 @@ export const TacticalHud: React.FC<TacticalHudProps> = ({
         </div>
 
         {/* Flat Borderless Control Hint Line & Understated Creator Credit in Bottom Safe Margin */}
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-mono-tabular text-slate-400 tracking-wide hud-stroke pointer-events-auto">
+        <div className="flex flex-wrap items-center justify-between gap-3 [@media(max-height:450px)]:gap-1.5 text-xs [@media(max-height:450px)]:text-[10px] font-mono-tabular text-slate-400 tracking-wide hud-stroke pointer-events-auto">
           <span>
             WASD Move · Mouse Aim &amp; Left Click Fire · E / Right Click Toggle [MOVE / HOLD] · R
             Reload (12 Rds) · Shift Focus Mode (50% Time) · P Pause
           </span>
-          <span className="text-[11px] tracking-[0.18em] text-slate-400/90">
+          <span className="text-[11px] [@media(max-height:450px)]:text-[10px] tracking-[0.18em] text-slate-400/90">
             CREATED BY <strong className="text-slate-200 font-semibold">DISTRACTO</strong> ·{' '}
             <a
               href="https://github.com/iamdistracto"

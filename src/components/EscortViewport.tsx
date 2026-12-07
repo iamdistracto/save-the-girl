@@ -18,6 +18,7 @@ import {
   RELOAD_DURATION_SEC,
   TOTAL_ALLEY_LENGTH_M,
   VIP_COVER_SPRINT_SPEED_MPS,
+  VIP_EXTRACTION_DOOR_POS,
   VIP_MOVE_SPEED_MPS,
   VipCommand,
   calculateAccuracyPercent,
@@ -40,6 +41,7 @@ import {
   createFirstPersonPistol,
   createThreatActor,
   createVipActor,
+  preloadGameModels,
 } from '../game/models';
 import { buildRainyNeonAlley } from '../game/alleyBuilder';
 import { soundEngine } from '../game/audio';
@@ -866,10 +868,74 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
       }
     };
 
-    resetMissionState();
-    if (!isSoftwareGl) {
+    function prewarmShadersAndMixers() {
+      if (disposed || isSoftwareGl) return;
+
+      // Temporarily activate muzzle flash, dynamic point light, and a visible hit-spark instance
+      const prevFlashVis = pistolRig.muzzleFlash.visible;
+      const prevLightInt = muzzlePointLight.intensity;
+      pistolRig.muzzleFlash.visible = true;
+      muzzlePointLight.intensity = 5.5;
+
+      _dummyObj.position.set(0, 1.5, -2.5);
+      _dummyObj.scale.setScalar(1);
+      _dummyObj.updateMatrix();
+      sparkMesh.setMatrixAt(0, _dummyObj.matrix);
+      sparkMesh.instanceMatrix.needsUpdate = true;
+
+      // Spawn temporary threat actors of all 3 archetypes in camera frustum to pre-bind death mixers & compile shaders
+      const archetypes: Array<'rooftop_sniper' | 'doorway_ambusher' | 'car_flanker'> = [
+        'rooftop_sniper',
+        'doorway_ambusher',
+        'car_flanker',
+      ];
+      const tempThreats = archetypes.map((arch, idx) => {
+        const t = createThreatActor(
+          `prewarm-${arch}`,
+          arch,
+          'PREWARM',
+          new THREE.Vector3((idx - 1) * 1.2, 0, -4.0),
+          new THREE.Vector3(0, 0, 0),
+          scene
+        );
+        t.laserLine.visible = true;
+        t.setAnimState('shoot');
+        t.updateAnimation(0.016);
+        t.setAnimState('death');
+        t.updateAnimation(0.016);
+        t.hitFlashTimer = 0.04;
+        t.updateAnimation(0.016);
+        t.setAnimState('aim');
+        t.updateAnimation(0.016);
+        return t;
+      });
+
+      scene.updateMatrixWorld(true);
       renderer.compile(scene, camera);
+
+      // Clean up temporary pre-warm actors and restore muzzle flash / spark pool state
+      tempThreats.forEach((t) => {
+        t.laserLine.visible = false;
+        scene.remove(t.group);
+        scene.remove(t.laserLine);
+      });
+
+      pistolRig.muzzleFlash.visible = prevFlashVis;
+      muzzlePointLight.intensity = prevLightInt;
+      _dummyObj.position.set(0, -100, 0);
+      _dummyObj.scale.setScalar(0.001);
+      _dummyObj.updateMatrix();
+      sparkMesh.setMatrixAt(0, _dummyObj.matrix);
+      sparkMesh.instanceMatrix.needsUpdate = true;
     }
+
+    resetMissionState();
+    prewarmShadersAndMixers();
+    preloadGameModels().then(() => {
+      if (!disposed) {
+        prewarmShadersAndMixers();
+      }
+    });
 
     function updateEnvironmentVisuals(dt: number, cameraZ: number) {
       // Update falling rain streaks centered around cameraZ
@@ -1050,10 +1116,17 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
           if (!sim.extractionSequenceActive) {
             if (sim.vipCommand === 'MOVE') {
               sim.vipInCover = false;
-              const targetX = 0.0;
+              // In the final 10m approaching the armored SUV, guide the VIP smoothly to the right (+X) lane beside the open passenger door
+              const approachingSuv = sim.vipPos.z <= -(TOTAL_ALLEY_LENGTH_M - 10);
+              const targetX = approachingSuv ? VIP_EXTRACTION_DOOR_POS.x : 0.0;
               const stepZ = -VIP_MOVE_SPEED_MPS * simDt;
-              sim.vipPos.z = Math.max(-TOTAL_ALLEY_LENGTH_M, sim.vipPos.z + stepZ);
-              sim.vipPos.x = THREE.MathUtils.damp(sim.vipPos.x, targetX, 4.5, simDt);
+              sim.vipPos.z = Math.max(VIP_EXTRACTION_DOOR_POS.z, sim.vipPos.z + stepZ);
+              sim.vipPos.x = THREE.MathUtils.damp(
+                sim.vipPos.x,
+                targetX,
+                approachingSuv ? 5.5 : 4.5,
+                simDt
+              );
               sim.vipWalkDistance += Math.abs(stepZ);
               sim.vipCrouchAmount = THREE.MathUtils.damp(sim.vipCrouchAmount, 0, 8, simDt);
             } else {
@@ -1099,10 +1172,10 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
               );
             }
 
-            // Enforce generous bounding-box + 0.58m radius collision against all cover boxes so VIP never clips into any cover prop
-            const vipResolved = resolveCoverObstacleCollision(sim.vipPos.x, sim.vipPos.z, 0.58);
+            // Enforce generous bounding-box + 0.55m radius collision against all cover boxes & the armored extraction SUV
+            const vipResolved = resolveCoverObstacleCollision(sim.vipPos.x, sim.vipPos.z, 0.55);
             sim.vipPos.x = THREE.MathUtils.clamp(vipResolved.x, -4.1, 4.1);
-            sim.vipPos.z = THREE.MathUtils.clamp(vipResolved.z, -TOTAL_ALLEY_LENGTH_M, 2.0);
+            sim.vipPos.z = THREE.MathUtils.clamp(vipResolved.z, VIP_EXTRACTION_DOOR_POS.z, 2.0);
 
             // Update VIP AnimationMixer (walk on MOVE, run_to_cover / crouch_hold on HOLD) & escort ring tint
             vipRig.group.position.copy(sim.vipPos);
@@ -1117,9 +1190,9 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
             const ringMat = vipRig.escortRing.material as THREE.MeshBasicMaterial;
             ringMat.color.setHex(sim.vipCommand === 'MOVE' ? 0x06b6d4 : 0xf59e0b);
 
-            // Check if VIP has reached 0m (260m progressed) and trigger the 2.5s cinematic extraction beat!
+            // Check if VIP has reached 0m (260m progressed beside the open passenger door) and trigger the 2.5s cinematic extraction beat!
             const progressMeters = Math.max(0, -sim.vipPos.z);
-            if (progressMeters >= TOTAL_ALLEY_LENGTH_M - 0.2) {
+            if (progressMeters >= TOTAL_ALLEY_LENGTH_M - 0.15) {
               sim.extractionSequenceActive = true;
               sim.extractionTimer = 0;
 
@@ -1163,19 +1236,25 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
             }
           } else {
             // ~2.5-Second Cinematic Extraction Beat:
-            // Phase 1 (0.0s -> 1.85s): VIP stands safely beside the open armored SUV door, turns to look at the player in the rain, and delivers her thank-you quote
-            // Phase 2 (1.85s -> 2.55s): VIP boards the armored SUV, rear door latches shut, and SUV pulls away into the rain
+            // Phase 1 (0.0s -> 1.85s): VIP stands cleanly outside beside the SUV's open passenger door (offset +1.85m laterally), faces the player in the rain, and delivers her thank-you quote
+            // Phase 2 (1.85s -> 2.55s): VIP steps into the open passenger doorway, fades into the vehicle, rear door latches shut, and SUV pulls away
             sim.extractionTimer += dt;
             if (sim.extractionTimer < 1.85) {
-              vipRig.group.position.lerp(_v1.set(0.52, 0, -260.45), Math.min(1, dt * 6));
-              // Rotate VIP smoothly to face the player camera (+Z direction; clonedFemale has PI offset so group rotation ~ PI - 0.28 faces camera)
-              vipRig.group.rotation.y = dampAngleRad(vipRig.group.rotation.y, Math.PI - 0.28, 7, dt);
+              vipRig.group.position.lerp(
+                _v1.set(VIP_EXTRACTION_DOOR_POS.x, 0, VIP_EXTRACTION_DOOR_POS.z),
+                Math.min(1, dt * 7)
+              );
+              // Rotate VIP smoothly to face the player camera (+Z / slightly -X direction)
+              const faceDx = sim.playerPos.x - vipRig.group.position.x;
+              const faceDz = sim.playerPos.z - vipRig.group.position.z;
+              const desiredVipRotY = Math.atan2(faceDx, faceDz) + Math.PI;
+              vipRig.group.rotation.y = dampAngleRad(vipRig.group.rotation.y, desiredVipRotY, 8, dt);
               vipRig.updateAnimation(dt, 'idle', sim.vipWalkDistance, 0);
             } else {
               const boardElapsed = sim.extractionTimer - 1.85;
               if (boardElapsed < 0.35) {
-                vipRig.group.position.lerp(_v1.set(0.7, 0.3, -262.2), dt * 8);
-                vipRig.group.scale.setScalar(Math.max(0.1, 1 - boardElapsed * 2.4));
+                vipRig.group.position.lerp(_v1.set(1.08, 0.28, -261.85), dt * 8);
+                vipRig.group.scale.setScalar(Math.max(0.08, 1 - boardElapsed * 2.5));
               } else {
                 vipRig.group.visible = false;
                 suvRig.rearDoorPivot.rotation.y = THREE.MathUtils.damp(
@@ -1410,13 +1489,13 @@ export const EscortViewport: React.FC<EscortViewportProps> = ({
         }
 
         if (sim.extractionSequenceActive) {
-          // Smoothly focus camera toward the VIP standing safely beside the open armored SUV door
-          sim.playerPos.lerp(_v1.set(-0.35, 0, -257.6), Math.min(1, dt * 4.5));
-          const focusDx = vipRig.group.position.x - sim.playerPos.x;
-          const focusDz = vipRig.group.position.z - sim.playerPos.z;
+          // Smoothly position and focus camera toward the VIP standing cleanly outside beside the open armored SUV passenger door
+          sim.playerPos.lerp(_v1.set(0.45, 0, -257.6), Math.min(1, dt * 4.5));
+          const focusDx = VIP_EXTRACTION_DOOR_POS.x - sim.playerPos.x;
+          const focusDz = VIP_EXTRACTION_DOOR_POS.z - sim.playerPos.z;
           const desiredYaw = Math.atan2(-focusDx, -focusDz);
           sim.targetYaw = dampAngleRad(sim.targetYaw, desiredYaw, 6.5, dt);
-          sim.targetPitch = THREE.MathUtils.damp(sim.targetPitch, -0.05, 6.5, dt);
+          sim.targetPitch = THREE.MathUtils.damp(sim.targetPitch, -0.06, 6.5, dt);
           sim.yaw = dampAngleRad(sim.yaw, sim.targetYaw, 10, dt);
           sim.pitch = THREE.MathUtils.damp(sim.pitch, sim.targetPitch, 10, dt);
         } else {

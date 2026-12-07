@@ -416,6 +416,85 @@ function attachGltfToVipRig(rig: VipActorRig): void {
   }
 }
 
+const sharedThreatSuitMats: Partial<Record<ThreatArchetype, THREE.MeshStandardMaterial>> = {};
+let sharedThreatHairMat: THREE.MeshStandardMaterial | null = null;
+let sharedThreatEyeMat: THREE.MeshStandardMaterial | null = null;
+const sharedThreatGunGeo = new THREE.BoxGeometry(0.06, 0.12, 0.34);
+const sharedThreatGunMat = new THREE.MeshStandardMaterial({
+  color: 0x0f172a,
+  roughness: 0.25,
+  metalness: 0.85,
+});
+
+function getSharedThreatSuitMaterial(
+  archetype: ThreatArchetype,
+  baseMap: THREE.Texture | null,
+  normMap: THREE.Texture | null,
+  roughMap: THREE.Texture | null
+): THREE.MeshStandardMaterial {
+  const existing = sharedThreatSuitMats[archetype];
+  if (existing) return existing;
+
+  const rimTintVec =
+    archetype === 'rooftop_sniper'
+      ? 'vec3(0.55, 0.22, 0.26)'
+      : archetype === 'doorway_ambusher'
+      ? 'vec3(0.52, 0.38, 0.22)'
+      : 'vec3(0.36, 0.46, 0.62)';
+
+  const threatMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: baseMap,
+    normalMap: normMap,
+    roughnessMap: roughMap,
+    roughness: 0.48,
+    metalness: 0.24,
+    emissive: 0x0b0f17,
+    emissiveIntensity: 0.25,
+    vertexColors: false,
+  });
+
+  threatMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBindPos;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvBindPos = position;`);
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBindPos;`)
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float armSpan = abs(vBindPos.x);
+        bool isFaceOrNeck = (vBindPos.y > 1.48);
+        bool isHands = (armSpan > 0.62);
+        if (isFaceOrNeck || isHands) {
+          // Preserve loaded T_Superhero_Male_Dark.png face and hand texture details
+          diffuseColor.rgb = clamp(diffuseColor.rgb * 1.12, 0.0, 1.0);
+        } else {
+          // Dark charcoal/black tactical jacket, Kevlar chest rig, and tactical pants
+          float suitShade = 0.90 + 0.10 * cos(vBindPos.x * 24.0);
+          vec3 charcoalSuit = vec3(0.11, 0.13, 0.17) * suitShade;
+          if (vBindPos.y >= 1.02 && vBindPos.y <= 1.38 && armSpan < 0.23) {
+            // Darker obsidian plate-carrier vest over charcoal tactical jacket
+            charcoalSuit = vec3(0.06, 0.08, 0.11) * suitShade;
+          }
+          diffuseColor.rgb = charcoalSuit;
+        }`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `// Subtle Fresnel rim lighting so dark charcoal attackers contrast clearly against the wet alley
+        vec3 viewDir = normalize(vViewPosition);
+        float rim = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.3);
+        gl_FragColor.rgb += rim * ${rimTintVec};
+        #include <dithering_fragment>`
+      );
+  };
+  threatMat.customProgramCacheKey = () => `threat-charcoal-rim-${archetype}-v3`;
+  sharedThreatSuitMats[archetype] = threatMat;
+  return threatMat;
+}
+
 function attachGltfToThreatRig(rig: ThreatActorRig): void {
   if (rig.usingGltf || !modelCache.maleScene) return;
 
@@ -429,8 +508,8 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
       hairClone.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           const mesh = child as THREE.Mesh;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
           mesh.frustumCulled = false;
 
           const oldMat = (
@@ -439,15 +518,18 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
           const baseMap = configureGltfTexture(oldMat?.map, true);
           const normMap = configureGltfTexture(oldMat?.normalMap, false);
 
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: 0x1a1614,
-            map: baseMap,
-            normalMap: normMap,
-            roughness: 0.7,
-            metalness: 0.08,
-            side: THREE.DoubleSide,
-            vertexColors: false,
-          });
+          if (!sharedThreatHairMat) {
+            sharedThreatHairMat = new THREE.MeshStandardMaterial({
+              color: 0x1a1614,
+              map: baseMap,
+              normalMap: normMap,
+              roughness: 0.7,
+              metalness: 0.08,
+              side: THREE.DoubleSide,
+              vertexColors: false,
+            });
+          }
+          mesh.material = sharedThreatHairMat;
         }
       });
 
@@ -466,13 +548,6 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
     const scaledBox = new THREE.Box3().setFromObject(clonedMale);
     clonedMale.position.y = -scaledBox.min.y;
 
-    const rimTintVec =
-      rig.archetype === 'rooftop_sniper'
-        ? 'vec3(0.55, 0.22, 0.26)'
-        : rig.archetype === 'doorway_ambusher'
-        ? 'vec3(0.52, 0.38, 0.22)'
-        : 'vec3(0.36, 0.46, 0.62)';
-
     clonedMale.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
@@ -483,8 +558,8 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
         ) {
           return;
         }
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
         mesh.frustumCulled = false;
 
         const oldMat = (
@@ -496,76 +571,36 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
         const roughMap = configureGltfTexture(oldMat?.roughnessMap, false);
 
         if (matName.includes('Hair') || mesh.name.includes('Eyebrow')) {
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: 0x1a1614,
-            map: baseMap,
-            normalMap: normMap,
-            roughness: 0.72,
-            metalness: 0.1,
-            vertexColors: false,
-          });
+          if (!sharedThreatHairMat) {
+            sharedThreatHairMat = new THREE.MeshStandardMaterial({
+              color: 0x1a1614,
+              map: baseMap,
+              normalMap: normMap,
+              roughness: 0.72,
+              metalness: 0.1,
+              vertexColors: false,
+            });
+          }
+          mesh.material = sharedThreatHairMat;
         } else if (matName.includes('Eye') || mesh.name.includes('Eye')) {
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: 0xffffff,
-            map: baseMap,
-            normalMap: normMap,
-            roughness: 0.22,
-            metalness: 0.05,
-            vertexColors: false,
-          });
+          if (!sharedThreatEyeMat) {
+            sharedThreatEyeMat = new THREE.MeshStandardMaterial({
+              color: 0xffffff,
+              map: baseMap,
+              normalMap: normMap,
+              roughness: 0.22,
+              metalness: 0.05,
+              vertexColors: false,
+            });
+          }
+          mesh.material = sharedThreatEyeMat;
         } else {
-          // Preserve T_Superhero_Male_Dark.png facial & skin details while styling torso/legs in
-          // dark charcoal/black tactical attire with subtle rim lighting for wet-alley contrast
-          const threatMat = new THREE.MeshStandardMaterial({
-            color: 0xffffff,
-            map: baseMap,
-            normalMap: normMap,
-            roughnessMap: roughMap,
-            roughness: 0.48,
-            metalness: 0.24,
-            emissive: 0x0b0f17,
-            emissiveIntensity: 0.25,
-            vertexColors: false,
-          });
-
-          threatMat.onBeforeCompile = (shader) => {
-            shader.vertexShader = shader.vertexShader
-              .replace('#include <common>', `#include <common>\nvarying vec3 vBindPos;`)
-              .replace('#include <begin_vertex>', `#include <begin_vertex>\nvBindPos = position;`);
-
-            shader.fragmentShader = shader.fragmentShader
-              .replace('#include <common>', `#include <common>\nvarying vec3 vBindPos;`)
-              .replace(
-                '#include <map_fragment>',
-                `#include <map_fragment>
-                float armSpan = abs(vBindPos.x);
-                bool isFaceOrNeck = (vBindPos.y > 1.48);
-                bool isHands = (armSpan > 0.62);
-                if (isFaceOrNeck || isHands) {
-                  // Preserve loaded T_Superhero_Male_Dark.png face and hand texture details
-                  diffuseColor.rgb = clamp(diffuseColor.rgb * 1.12, 0.0, 1.0);
-                } else {
-                  // Dark charcoal/black tactical jacket, Kevlar chest rig, and tactical pants
-                  float suitShade = 0.90 + 0.10 * cos(vBindPos.x * 24.0);
-                  vec3 charcoalSuit = vec3(0.11, 0.13, 0.17) * suitShade;
-                  if (vBindPos.y >= 1.02 && vBindPos.y <= 1.38 && armSpan < 0.23) {
-                    // Darker obsidian plate-carrier vest over charcoal tactical jacket
-                    charcoalSuit = vec3(0.06, 0.08, 0.11) * suitShade;
-                  }
-                  diffuseColor.rgb = charcoalSuit;
-                }`
-              )
-              .replace(
-                '#include <dithering_fragment>',
-                `// Subtle Fresnel rim lighting so dark charcoal attackers contrast clearly against the wet alley
-                vec3 viewDir = normalize(vViewPosition);
-                float rim = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.3);
-                gl_FragColor.rgb += rim * ${rimTintVec};
-                #include <dithering_fragment>`
-              );
-          };
-          threatMat.customProgramCacheKey = () => `threat-charcoal-rim-${rig.archetype}-v3`;
-          mesh.material = threatMat;
+          mesh.material = getSharedThreatSuitMaterial(
+            rig.archetype,
+            baseMap,
+            normMap,
+            roughMap
+          );
         }
       }
     });
@@ -573,10 +608,7 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
     // Attach compact dark tactical weapon prop to right hand bone (hand_r) if present
     const rightHandBone = clonedMale.getObjectByName('hand_r');
     if (rightHandBone) {
-      const gunProp = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.12, 0.34),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.85 })
-      );
+      const gunProp = new THREE.Mesh(sharedThreatGunGeo, sharedThreatGunMat);
       gunProp.position.set(0, 0.05, 0.14);
       rightHandBone.add(gunProp);
     }
@@ -618,9 +650,24 @@ function attachGltfToThreatRig(rig: ThreatActorRig): void {
         rig.actions.death = action;
       }
 
+      // Pre-warm all AnimationMixer property bindings (especially Death01 & Shoot) so first enemy kill has zero binding stall
+      if (rig.actions.death) {
+        rig.actions.death.play();
+        mixer.update(0.0001);
+        rig.actions.death.stop();
+        rig.actions.death.reset();
+      }
+      if (rig.actions.shoot) {
+        rig.actions.shoot.play();
+        mixer.update(0.0001);
+        rig.actions.shoot.stop();
+        rig.actions.shoot.reset();
+      }
+
       const startAction = rig.actions[rig.activeAnimState] || rig.actions.aim;
       if (startAction) {
         startAction.reset().play();
+        mixer.update(0.0001);
       }
     }
   } catch {

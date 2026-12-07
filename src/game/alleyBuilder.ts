@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ALLEY_COVER_NODES, TOTAL_ALLEY_LENGTH_M } from './rules';
+import { ALLEY_COVER_NODES, TOTAL_ALLEY_LENGTH_M, VIP_EXTRACTION_DOOR_POS } from './rules';
 import { createWetAsphaltTextures } from './models';
 
 export interface AlleyEnvironmentRig {
@@ -395,6 +395,21 @@ export function buildRainyNeonAlley(
   );
   endBarricade.position.set(0, 1.6, -TOTAL_ALLEY_LENGTH_M - 8);
   scene.add(endBarricade);
+
+  // Subtle cyan tactical extraction boarding pad beside the SUV's open passenger door
+  const extractionPad = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.62, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  extractionPad.rotateX(-Math.PI / 2);
+  extractionPad.position.set(VIP_EXTRACTION_DOOR_POS.x, 0.025, VIP_EXTRACTION_DOOR_POS.z);
+  scene.add(extractionPad);
 
   return {
     rainSegments,
